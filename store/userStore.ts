@@ -150,7 +150,10 @@ export const useUserStore = create<UserStore>((set, get) => ({
           await supabase.auth.signOut().catch(() => {});
         }
       }
-      await AsyncStorage.multiRemove(Object.values(StorageKeys));
+      // This wipes the Thai learner account only — the personal dashboard
+      // (health, money, dogs, photo) has its own reset in Settings.
+      const keep = new Set<string>([StorageKeys.life, StorageKeys.lifePortrait]);
+      await AsyncStorage.multiRemove(Object.values(StorageKeys).filter(k => !keep.has(k)));
       set({
         ...DEFAULT_PROFILE,
         leaderboard: [], myRank: null, isLoadingLeaderboard: false,

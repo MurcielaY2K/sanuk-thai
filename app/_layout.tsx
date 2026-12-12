@@ -9,6 +9,7 @@ import { useProgressStore } from '../store/progressStore';
 import { useSrsStore } from '../store/srsStore';
 import { useUserStore } from '../store/userStore';
 import { usePackStore } from '../store/packStore';
+import { useLifeStore, startThaiXpTracking } from '../store/lifeStore';
 import { supabase } from '../lib/supabase';
 import UpdateBanner from '../components/UpdateBanner';
 import { track } from '../lib/analytics';
@@ -22,7 +23,8 @@ export default function RootLayout() {
   const srsLoading     = useSrsStore(s => s.isLoading);
   const userLoaded     = useUserStore(s => s.isLoaded);
   const packLoaded     = usePackStore(s => s.isLoaded);
-  const hydrated = progressLoaded && !srsLoading && userLoaded && packLoaded;
+  const lifeLoaded     = useLifeStore(s => s.isLoaded);
+  const hydrated = progressLoaded && !srsLoading && userLoaded && packLoaded && lifeLoaded;
 
   useEffect(() => {
     initMonitoring();
@@ -33,6 +35,13 @@ export default function RootLayout() {
     // Must run before any screen renders: it consumes the ?unlock= param,
     // which would otherwise be stripped by other navigation first.
     usePackStore.getState().load();
+    useLifeStore.getState().load();
+    // Mirror Thai lesson XP into the dashboard's per-day totals.
+    return startThaiXpTracking(cb => {
+      const fire = (st: { xp: number; isLoaded: boolean }) => cb(st.xp, st.isLoaded);
+      fire(useProgressStore.getState());
+      return useProgressStore.subscribe(fire);
+    });
   }, []);
 
   // Track Supabase auth changes. A magic-link sign-in lands with tokens in
@@ -64,6 +73,8 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ animation: 'fade' }} />
         <Stack.Screen name="lesson" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="conversation" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="settings" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="account" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="session" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="write" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="read" options={{ animation: 'slide_from_bottom' }} />

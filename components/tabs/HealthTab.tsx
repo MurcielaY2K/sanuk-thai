@@ -1,0 +1,193 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { Screen, Card, SectionTitle, Btn, Chip, Field, Stepper, BarChart, Empty, ErrorText, Bar, parseNum } from '../life/ui';
+import { useLife } from '../../lib/useLife';
+import { useLifeStore } from '../../store/lifeStore';
+import { DOMAIN_META, addDays, eachDay, parseDay, dailyMoveTarget } from '../../lib/life';
+import { Colors } from '../../constants/colors';
+import { Fonts } from '../../constants/typography';
+
+const M = DOMAIN_META.health;
+const MOODS = ['😞', '😕', '😐', '🙂', '😄'];
+const WD = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+export default function HealthTab() {
+  const { life, today, stats } = useLife();
+  const { logHealth, addHealth, setTargets } = useLifeStore.getState();
+  const t = life.targets;
+  const h = life.health[today] ?? {};
+
+  // ── sleep draft (committed with the button) ────────────────────────────
+  const [sleep, setSleep] = useState(h.sleepH ?? t.sleepHours);
+  useEffect(() => { setSleep(h.sleepH ?? t.sleepHours); }, [today, h.sleepH, t.sleepHours]);
+
+  // ── weight draft ───────────────────────────────────────────────────────
+  const [weight, setWeight] = useState(h.weightKg !== undefined ? String(h.weightKg) : '');
+  const [weightErr, setWeightErr] = useState<string | null>(null);
+  useEffect(() => { setWeight(h.weightKg !== undefined ? String(h.weightKg) : ''); }, [today, h.weightKg]);
+  const saveWeight = () => {
+    const n = parseNum(weight);
+    if (n === null || Number.isNaN(n) || n < 20 || n > 400) return setWeightErr('Enter your weight in kg (20–400).');
+    setWeightErr(null);
+    logHealth(today, { weightKg: Math.round(n * 10) / 10 });
+  };
+
+  // ── targets draft ──────────────────────────────────────────────────────
+  const [tSleep, setTSleep] = useState(String(t.sleepHours));
+  const [tMove, setTMove] = useState(String(t.workoutMinPerWeek));
+  const [tWater, setTWater] = useState(String(t.waterGlasses));
+  const [tWeight, setTWeight] = useState(t.weightGoalKg ? String(t.weightGoalKg) : '');
+  const [tErr, setTErr] = useState<string | null>(null);
+  const [tSaved, setTSaved] = useState(false);
+  const saveTargets = () => {
+    const sl = parseNum(tSleep), mv = parseNum(tMove), wa = parseNum(tWater), wg = parseNum(tWeight);
+    if (sl === null || Number.isNaN(sl) || sl < 3 || sl > 14) return setTErr('Sleep target should be 3–14 hours.');
+    if (mv === null || Number.isNaN(mv) || mv < 10 || mv > 2000) return setTErr('Weekly activity should be 10–2000 minutes.');
+    if (wa === null || Number.isNaN(wa) || wa < 1 || wa > 30) return setTErr('Water target should be 1–30 glasses.');
+    if (wg !== null && (Number.isNaN(wg) || wg < 20 || wg > 400)) return setTErr('Weight goal should be 20–400 kg, or empty.');
+    setTErr(null);
+    setTargets({ sleepHours: sl, workoutMinPerWeek: Math.round(mv), waterGlasses: Math.round(wa), weightGoalKg: wg });
+    setTSaved(true);
+    setTimeout(() => setTSaved(false), 1500);
+  };
+
+  // ── week data ──────────────────────────────────────────────────────────
+  const week = eachDay(addDays(today, -6), today);
+  const lab = (d: string) => WD[parseDay(d).getDay()];
+  const sleepStat = stats.find(x => x.id === 'sleep')!;
+  const moveStat = stats.find(x => x.id === 'move')!;
+  const weekMin = week.reduce((n, d) => n + (life.health[d]?.workoutMin ?? 0), 0);
+
+  // ── weight history ─────────────────────────────────────────────────────
+  const weights = Object.entries(life.health)
+    .filter(([, v]) => v.weightKg !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([d, v]) => ({ day: d, kg: v.weightKg! }));
+  const latest = weights[weights.length - 1];
+  const first = weights[0];
+  const goal = t.weightGoalKg;
+
+  return (
+    <Screen title="Health" emoji={M.emoji} color={M.dark} subtitle={`Sleep ${sleepStat.score ?? '–'} · Move ${moveStat.score ?? '–'} · this week`}>
+      {/* SLEEP */}
+      <Card>
+        <SectionTitle right={h.sleepH !== undefined ? <Text style={s.ok}>✓ logged</Text> : undefined}>😴 SLEEP — LAST NIGHT</SectionTitle>
+        <Stepper label="HOURS" value={sleep} onChange={setSleep} step={0.25} min={0} max={16} decimals={2} unit="h" color={M.dark} />
+        <Btn label={h.sleepH !== undefined ? 'UPDATE SLEEP' : 'LOG SLEEP'} color={M.color} onPress={() => logHealth(today, { sleepH: sleep })} />
+      </Card>
+
+      {/* MOVE */}
+      <Card>
+        <SectionTitle right={<Text style={s.dim}>goal {dailyMoveTarget(t)} min/day · {t.workoutMinPerWeek}/week</Text>}>🏃 ACTIVE MINUTES TODAY</SectionTitle>
+        <View style={s.bigRow}>
+          <Text style={[s.big, { color: M.dark }]}>{h.workoutMin ?? 0}</Text>
+          <Text style={s.dim}>min today · {weekMin} this week</Text>
+        </View>
+        <Bar pct={(h.workoutMin ?? 0) / dailyMoveTarget(t)} color={M.color} height={10} />
+        <View style={s.quick}>
+          {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes`} color={M.color} onPress={() => addHealth(today, 'workoutMin', n)} />)}
+          <Btn small ghost label="UNDO 10" accessibilityLabel="Remove 10 minutes" onPress={() => addHealth(today, 'workoutMin', -10)} />
+        </View>
+      </Card>
+
+      {/* WATER + MOOD */}
+      <Card>
+        <SectionTitle>💧 WATER · 🙂 MOOD</SectionTitle>
+        <Stepper label={`GLASSES (GOAL ${t.waterGlasses})`} value={h.water ?? 0} onChange={v => logHealth(today, { water: v })} step={1} min={0} max={30} unit="🥛" color={M.dark} />
+        <View style={s.moodRow}>
+          {MOODS.map((m, i) => (
+            <TouchableOpacity
+              key={i}
+              accessibilityRole="button"
+              accessibilityLabel={`Mood ${i + 1} of 5`}
+              accessibilityState={{ selected: h.mood === i + 1 }}
+              aria-selected={h.mood === i + 1}
+              onPress={() => logHealth(today, { mood: i + 1 })}
+              style={[s.mood, h.mood === i + 1 && { backgroundColor: M.color, borderColor: Colors.borderStrong }]}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 24 }}>{m}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </Card>
+
+      {/* WEIGHT */}
+      <Card>
+        <SectionTitle>⚖️ WEIGHT</SectionTitle>
+        <View style={s.weightRow}>
+          <Field label="TODAY" value={weight} onChangeText={setWeight} numeric suffix="kg" placeholder={latest ? String(latest.kg) : '0.0'} onSubmit={saveWeight} />
+          <View style={{ paddingTop: 18 }}><Btn small label="SAVE" color={M.color} onPress={saveWeight} /></View>
+        </View>
+        <ErrorText>{weightErr}</ErrorText>
+        {latest ? (
+          <View style={{ gap: 4 }}>
+            <Text style={s.line}>
+              Latest <Text style={s.strong}>{latest.kg} kg</Text>
+              {goal ? <Text> · goal <Text style={s.strong}>{goal} kg</Text> · {Math.abs(latest.kg - goal) < 0.05 ? 'there! 🎯' : `${Math.abs(latest.kg - goal).toFixed(1)} kg to ${latest.kg > goal ? 'lose' : 'gain'}`}</Text> : null}
+            </Text>
+            {first && goal && first.kg !== goal && weights.length > 1 ? (
+              <Bar pct={Math.min(1, Math.max(0, (first.kg - latest.kg) / (first.kg - goal)))} color={M.color} />
+            ) : null}
+            {weights.slice(-6).reverse().map((w, i, arr) => {
+              const prev = arr[i + 1];
+              const diff = prev ? w.kg - prev.kg : null;
+              return (
+                <View key={w.day} style={s.histRow}>
+                  <Text style={s.dim}>{w.day}</Text>
+                  <Text style={s.strong}>{w.kg} kg</Text>
+                  <Text style={[s.dim, diff !== null && { color: diff <= 0 ? Colors.jade : Colors.textDim }]}>{diff === null ? '' : `${diff > 0 ? '+' : ''}${diff.toFixed(1)}`}</Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : <Empty>No weigh-ins yet.</Empty>}
+      </Card>
+
+      {/* WEEK */}
+      <Card>
+        <SectionTitle>LAST 7 DAYS</SectionTitle>
+        <Text style={s.chartTitle}>Sleep (h) — dashed line is your goal</Text>
+        <BarChart color={M.color} goal={t.sleepHours} unit="h"
+          data={week.map(d => ({ label: lab(d), value: life.health[d]?.sleepH ?? null, highlight: d === today }))} />
+        <Text style={s.chartTitle}>Active minutes</Text>
+        <BarChart color={Colors.ember} goal={dailyMoveTarget(t)} unit="min"
+          data={week.map(d => ({ label: lab(d), value: life.health[d]?.workoutMin ?? null, highlight: d === today }))} />
+        <Text style={s.chartTitle}>Water (glasses)</Text>
+        <BarChart color={Colors.cyan} goal={t.waterGlasses} unit="glasses"
+          data={week.map(d => ({ label: lab(d), value: life.health[d]?.water ?? null, highlight: d === today }))} />
+      </Card>
+
+      {/* TARGETS */}
+      <Card>
+        <SectionTitle>🎯 TARGETS</SectionTitle>
+        <View style={s.twoCol}>
+          <Field label="SLEEP / NIGHT" value={tSleep} onChangeText={setTSleep} numeric suffix="h" />
+          <Field label="ACTIVE / WEEK" value={tMove} onChangeText={setTMove} numeric suffix="min" />
+        </View>
+        <View style={s.twoCol}>
+          <Field label="WATER / DAY" value={tWater} onChangeText={setTWater} numeric suffix="glasses" />
+          <Field label="WEIGHT GOAL" value={tWeight} onChangeText={setTWeight} numeric suffix="kg" placeholder="optional" />
+        </View>
+        <ErrorText>{tErr}</ErrorText>
+        <Btn label={tSaved ? '✓ SAVED' : 'SAVE TARGETS'} color={M.color} onPress={saveTargets} />
+      </Card>
+    </Screen>
+  );
+}
+
+const s = StyleSheet.create({
+  ok: { color: Colors.jade, fontSize: 11, fontFamily: Fonts.hud },
+  dim: { color: Colors.textDim, fontSize: 12, fontFamily: Fonts.body },
+  strong: { color: Colors.text, fontSize: 14, fontFamily: Fonts.body, fontWeight: '700' },
+  line: { color: Colors.textDim, fontSize: 13, fontFamily: Fonts.body },
+  bigRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
+  big: { fontSize: 40, fontFamily: Fonts.hud },
+  quick: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  moodRow: { flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
+  mood: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 12, borderWidth: 2, borderColor: Colors.border, backgroundColor: Colors.bg },
+  weightRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  histRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3, borderTopWidth: 1, borderTopColor: Colors.border },
+  chartTitle: { color: Colors.textDim, fontSize: 12, fontFamily: Fonts.body, marginTop: 4 },
+  twoCol: { flexDirection: 'row', gap: 10 },
+});

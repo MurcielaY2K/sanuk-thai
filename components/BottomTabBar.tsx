@@ -2,24 +2,24 @@ import React from 'react';
 import { View, TouchableOpacity, Text, StyleSheet, Platform } from 'react-native';
 import { Colors } from '../constants/colors';
 import { Fonts } from '../constants/typography';
-import SanukSprite, { SanukSpriteName } from './SanukSprite';
+import PixelEmoji from './PixelEmoji';
 
-export type TabId = 'learn' | 'practice' | 'database' | 'ranking' | 'profile';
+export type TabId = 'home' | 'thai' | 'health' | 'money' | 'dogs';
 
 interface TabDef {
   id: TabId;
-  icon: SanukSpriteName;
+  icon: string;
   label: string;
   glow: string;
   glowColor: string;
 }
 
 const TABS: TabDef[] = [
-  { id: 'learn',    icon: 'lotus',  label: 'LEARN',    glow: 'mint',     glowColor: Colors.mint },
-  { id: 'practice', icon: 'pencil', label: 'PRACTICE', glow: 'ember',    glowColor: Colors.ember },
-  { id: 'database', icon: 'book',   label: 'WORDS',    glow: 'cyan',     glowColor: Colors.cyan },
-  { id: 'ranking',  icon: 'crown',  label: 'RANKING',  glow: 'gold',     glowColor: Colors.gold },
-  { id: 'profile',  icon: 'ghost',  label: 'PROFILE',  glow: 'lavender', glowColor: Colors.lavender },
+  { id: 'home',   icon: '🏠', label: 'HOME',   glow: 'ember',    glowColor: Colors.ember },
+  { id: 'thai',   icon: '🪷', label: 'THAI',   glow: 'lavender', glowColor: Colors.lavender },
+  { id: 'health', icon: '💪', label: 'HEALTH', glow: 'jade',     glowColor: Colors.jade },
+  { id: 'money',  icon: '💰', label: 'MONEY',  glow: 'gold',     glowColor: Colors.gold },
+  { id: 'dogs',   icon: '🐕', label: 'DOGS',   glow: 'cyan',     glowColor: Colors.cyan },
 ];
 
 interface Props {
@@ -56,7 +56,7 @@ export default function BottomTabBar({ active, onPress }: Props) {
                 filter: `drop-shadow(0 0 6px ${tab.glowColor}99)`,
               } as any : {}),
             }, !isActive && styles.iconDim]}>
-              <SanukSprite name={tab.icon} size={22} />
+              <PixelEmoji emoji={tab.icon} size={24} />
             </View>
             <Text style={[styles.label, { color: labelColor }]}>{tab.label}</Text>
           </TouchableOpacity>

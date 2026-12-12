@@ -25,4 +25,9 @@ export const StorageKeys = {
   // prefsStore — whether the learner speaks as a man or a woman (decides
   // ครับ/ค่ะ and ผม/ฉัน in conversation lines). A per-device preference.
   speakerGender:  '@thaiapp_speaker_gender',
+  // lifeStore — the personal dashboard (health, money, dogs, targets). Stays
+  // on this device only; never part of any cloud sync. The portrait is kept
+  // under its own key so logging a glass of water doesn't rewrite a photo.
+  life:           '@life_v1',
+  lifePortrait:   '@life_portrait_v1',
 } as const;
