@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Screen, Card, SectionTitle, Btn, Chip, Field, Stepper, BarChart, Empty, ErrorText, Bar, parseNum } from '../life/ui';
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
-import { DOMAIN_META, addDays, eachDay, parseDay, dailyMoveTarget } from '../../lib/life';
+import { DOMAIN_META, addDays, eachDay, parseDay, dailyMoveTarget, daysBetween } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/typography';
 
@@ -15,21 +15,28 @@ export default function HealthTab() {
   const { life, today, stats } = useLife();
   const { logHealth, addHealth, setTargets } = useLifeStore.getState();
   const t = life.targets;
-  const h = life.health[today] ?? {};
+  // Which day you are logging for: today by default, or any earlier day you
+  // want to fix or fill in (up to a year back).
+  const [back, setBack] = useState(0);
+  const day = addDays(today, -back);
+  const h = life.health[day] ?? {};
+  const dayLabel = back === 0 ? 'Today' : back === 1 ? 'Yesterday'
+    : parseDay(day).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' });
+  const canBack = back < 365 && addDays(day, -1) >= addDays(life.createdDay, -365);
 
   // ── sleep draft (committed with the button) ────────────────────────────
   const [sleep, setSleep] = useState(h.sleepH ?? t.sleepHours);
-  useEffect(() => { setSleep(h.sleepH ?? t.sleepHours); }, [today, h.sleepH, t.sleepHours]);
+  useEffect(() => { setSleep(h.sleepH ?? t.sleepHours); }, [day, h.sleepH, t.sleepHours]);
 
   // ── weight draft ───────────────────────────────────────────────────────
   const [weight, setWeight] = useState(h.weightKg !== undefined ? String(h.weightKg) : '');
   const [weightErr, setWeightErr] = useState<string | null>(null);
-  useEffect(() => { setWeight(h.weightKg !== undefined ? String(h.weightKg) : ''); }, [today, h.weightKg]);
+  useEffect(() => { setWeight(h.weightKg !== undefined ? String(h.weightKg) : ''); setWeightErr(null); }, [day, h.weightKg]);
   const saveWeight = () => {
     const n = parseNum(weight);
     if (n === null || Number.isNaN(n) || n < 20 || n > 400) return setWeightErr('Enter your weight in kg (20–400).');
     setWeightErr(null);
-    logHealth(today, { weightKg: Math.round(n * 10) / 10 });
+    logHealth(day, { weightKg: Math.round(n * 10) / 10 });
   };
 
   // ── targets draft ──────────────────────────────────────────────────────
@@ -69,31 +76,48 @@ export default function HealthTab() {
 
   return (
     <Screen title="Health" emoji={M.emoji} color={M.dark} subtitle={`Sleep ${sleepStat.score ?? '–'} · Move ${moveStat.score ?? '–'} · this week`}>
+      {/* WHICH DAY */}
+      <Card style={{ paddingVertical: 10 }}>
+        <View style={s.dayRow}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Previous day" onPress={() => canBack && setBack(b => b + 1)} disabled={!canBack} style={[s.dayBtn, !canBack && { opacity: 0.3 }]} activeOpacity={0.7}>
+            <Text style={s.dayArrow}>‹</Text>
+          </TouchableOpacity>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Text style={s.dayName} accessibilityLiveRegion="polite">{dayLabel}</Text>
+            <Text style={s.dim}>{day}{back > 0 ? ' · editing a past day' : ''}</Text>
+          </View>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Next day" onPress={() => back > 0 && setBack(b => b - 1)} disabled={back === 0} style={[s.dayBtn, back === 0 && { opacity: 0.3 }]} activeOpacity={0.7}>
+            <Text style={s.dayArrow}>›</Text>
+          </TouchableOpacity>
+        </View>
+        {back > 0 && <Btn small ghost label="BACK TO TODAY" onPress={() => setBack(0)} />}
+      </Card>
+
       {/* SLEEP */}
       <Card>
-        <SectionTitle right={h.sleepH !== undefined ? <Text style={s.ok}>✓ logged</Text> : undefined}>😴 SLEEP — LAST NIGHT</SectionTitle>
+        <SectionTitle right={h.sleepH !== undefined ? <Text style={s.ok}>✓ logged</Text> : undefined}>😴 SLEEP — {back === 0 ? 'LAST NIGHT' : `NIGHT BEFORE ${dayLabel.toUpperCase()}`}</SectionTitle>
         <Stepper label="HOURS" value={sleep} onChange={setSleep} step={0.25} min={0} max={16} decimals={2} unit="h" color={M.dark} />
-        <Btn label={h.sleepH !== undefined ? 'UPDATE SLEEP' : 'LOG SLEEP'} color={M.color} onPress={() => logHealth(today, { sleepH: sleep })} />
+        <Btn label={h.sleepH !== undefined ? 'UPDATE SLEEP' : 'LOG SLEEP'} color={M.color} onPress={() => logHealth(day, { sleepH: sleep })} />
       </Card>
 
       {/* MOVE */}
       <Card>
-        <SectionTitle right={<Text style={s.dim}>goal {dailyMoveTarget(t)} min/day · {t.workoutMinPerWeek}/week</Text>}>🏃 ACTIVE MINUTES TODAY</SectionTitle>
+        <SectionTitle right={<Text style={s.dim}>goal {dailyMoveTarget(t)}/day · {t.workoutMinPerWeek}/week</Text>}>🏃 ACTIVE MINUTES</SectionTitle>
         <View style={s.bigRow}>
           <Text style={[s.big, { color: M.dark }]}>{h.workoutMin ?? 0}</Text>
-          <Text style={s.dim}>min today · {weekMin} this week</Text>
+          <Text style={s.dim}>min {back === 0 ? 'today' : 'that day'} · {weekMin} in the last 7 days</Text>
         </View>
         <Bar pct={(h.workoutMin ?? 0) / dailyMoveTarget(t)} color={M.color} height={10} />
         <View style={s.quick}>
-          {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes`} color={M.color} onPress={() => addHealth(today, 'workoutMin', n)} />)}
-          <Btn small ghost label="UNDO 10" accessibilityLabel="Remove 10 minutes" onPress={() => addHealth(today, 'workoutMin', -10)} />
+          {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes`} color={M.color} onPress={() => addHealth(day, 'workoutMin', n)} />)}
+          <Btn small ghost label="UNDO 10" accessibilityLabel="Remove 10 minutes" onPress={() => addHealth(day, 'workoutMin', -10)} />
         </View>
       </Card>
 
       {/* WATER + MOOD */}
       <Card>
         <SectionTitle>💧 WATER · 🙂 MOOD</SectionTitle>
-        <Stepper label={`GLASSES (GOAL ${t.waterGlasses})`} value={h.water ?? 0} onChange={v => logHealth(today, { water: v })} step={1} min={0} max={30} unit="🥛" color={M.dark} />
+        <Stepper label={`GLASSES (GOAL ${t.waterGlasses})`} value={h.water ?? 0} onChange={v => logHealth(day, { water: v })} step={1} min={0} max={30} unit="🥛" color={M.dark} />
         <View style={s.moodRow}>
           {MOODS.map((m, i) => (
             <TouchableOpacity
@@ -102,7 +126,7 @@ export default function HealthTab() {
               accessibilityLabel={`Mood ${i + 1} of 5`}
               accessibilityState={{ selected: h.mood === i + 1 }}
               aria-selected={h.mood === i + 1}
-              onPress={() => logHealth(today, { mood: i + 1 })}
+              onPress={() => logHealth(day, { mood: i + 1 })}
               style={[s.mood, h.mood === i + 1 && { backgroundColor: M.color, borderColor: Colors.borderStrong }]}
               activeOpacity={0.8}
             >
@@ -116,7 +140,7 @@ export default function HealthTab() {
       <Card>
         <SectionTitle>⚖️ WEIGHT</SectionTitle>
         <View style={s.weightRow}>
-          <Field label="TODAY" value={weight} onChangeText={setWeight} numeric suffix="kg" placeholder={latest ? String(latest.kg) : '0.0'} onSubmit={saveWeight} />
+          <Field label={back === 0 ? 'TODAY' : 'THAT DAY'} value={weight} onChangeText={setWeight} numeric suffix="kg" placeholder={latest ? String(latest.kg) : '0.0'} onSubmit={saveWeight} />
           <View style={{ paddingTop: 18 }}><Btn small label="SAVE" color={M.color} onPress={saveWeight} /></View>
         </View>
         <ErrorText>{weightErr}</ErrorText>
@@ -190,4 +214,8 @@ const s = StyleSheet.create({
   histRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3, borderTopWidth: 1, borderTopColor: Colors.border },
   chartTitle: { color: Colors.textDim, fontSize: 12, fontFamily: Fonts.body, marginTop: 4 },
   twoCol: { flexDirection: 'row', gap: 10 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dayBtn: { width: 44, height: 44, borderRadius: 12, borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: Colors.card, alignItems: 'center', justifyContent: 'center' },
+  dayArrow: { fontSize: 26, color: Colors.text, lineHeight: 30 },
+  dayName: { color: Colors.text, fontSize: 18, fontFamily: Fonts.display, fontWeight: '700' },
 });

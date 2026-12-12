@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image, Platform, TextInput } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, SectionTitle, Btn, Field, ErrorText } from '../components/life/ui';
+import { Screen, Card, SectionTitle, Btn, Field, ErrorText, parseNum } from '../components/life/ui';
 import { useLifeStore } from '../store/lifeStore';
 import { useProgressStore } from '../store/progressStore';
 import { useSrsStore } from '../store/srsStore';
@@ -19,6 +19,19 @@ export default function SettingsScreen() {
   const [nameSaved, setNameSaved] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pasted, setPasted] = useState('');
+  const targets = useLifeStore(s => s.targets);
+  const [tXp, setTXp] = useState(String(targets.thaiXpPerDay));
+  const [tWords, setTWords] = useState(String(targets.wordGoal));
+  const [tErr, setTErr] = useState<string | null>(null);
+  const [tSaved, setTSaved] = useState(false);
+  const saveThai = () => {
+    const xp = parseNum(tXp), w = parseNum(tWords);
+    if (xp === null || Number.isNaN(xp) || xp < 5 || xp > 500) return setTErr('Daily XP should be 5–500.');
+    if (w === null || Number.isNaN(w) || w < 10 || w > 5000) return setTErr('Word goal should be 10–5000.');
+    setTErr(null);
+    useLifeStore.getState().setTargets({ thaiXpPerDay: Math.round(xp), wordGoal: Math.round(w) });
+    setTSaved(true); setTimeout(() => setTSaved(false), 1500);
+  };
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
 
@@ -117,9 +130,14 @@ export default function SettingsScreen() {
       </Card>
 
       <Card>
-        <SectionTitle>THAI</SectionTitle>
-        <Text style={s.p}>Thai level, cloud sync and your learner profile.</Text>
-        <Btn ghost label="THAI ACCOUNT & SYNC ›" onPress={() => router.push('/account')} />
+        <SectionTitle>THAI TARGETS</SectionTitle>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Field label="XP / DAY" value={tXp} onChangeText={setTXp} numeric />
+          <Field label="WORDS TO MASTER" value={tWords} onChangeText={setTWords} numeric />
+        </View>
+        <ErrorText>{tErr}</ErrorText>
+        <Btn label={tSaved ? '✓ SAVED' : 'SAVE THAI TARGETS'} onPress={saveThai} />
+        <Text style={s.p}>Health, money and dog targets are on their own tabs.</Text>
       </Card>
 
       <Card>

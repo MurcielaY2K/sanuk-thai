@@ -16,7 +16,7 @@ const KIND_LABEL: Record<MoneyKind, string> = { expense: 'Expense', income: 'Inc
 
 export default function MoneyTab() {
   const { life, today } = useLife();
-  const { addMoney, deleteMoney, setNoSpend, setTargets } = useLifeStore.getState();
+  const { addMoney, updateMoney, deleteMoney, setNoSpend, setTargets } = useLifeStore.getState();
   const t = life.targets;
   const month = monthOf(today);
 
@@ -73,8 +73,29 @@ export default function MoneyTab() {
   const byCat = new Map<string, number>();
   for (const e of life.money) if (e.kind === 'expense' && monthOf(e.day) === month) byCat.set(e.category, (byCat.get(e.category) ?? 0) + e.amount);
   const cats = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
-  const recent = [...life.money].sort((a, b) => (a.day === b.day ? (a.id < b.id ? 1 : -1) : a.day < b.day ? 1 : -1)).slice(0, 15);
+  const sorted = [...life.money].sort((a, b) => (a.day === b.day ? (a.id < b.id ? 1 : -1) : a.day < b.day ? 1 : -1));
+  const [shown, setShown] = useState(15);
+  const recent = sorted.slice(0, shown);
   const [confirm, setConfirm] = useState<string | null>(null);
+
+  // ── edit an existing entry ─────────────────────────────────────────────
+  const [editId, setEditId] = useState<string | null>(null);
+  const [eAmount, setEAmount] = useState('');
+  const [eCat, setECat] = useState('');
+  const [eNote, setENote] = useState('');
+  const [eDay, setEDay] = useState('');
+  const [eErr, setEErr] = useState<string | null>(null);
+  const startEdit = (e: (typeof life.money)[number]) => {
+    setEditId(e.id); setEAmount(String(Math.abs(e.amount))); setECat(e.category); setENote(e.note); setEDay(e.day); setEErr(null);
+    setConfirm(null);
+  };
+  const saveEdit = (e: (typeof life.money)[number]) => {
+    const n = parseNum(eAmount);
+    if (n === null || Number.isNaN(n) || n <= 0) return setEErr('Enter an amount greater than 0.');
+    const err = updateMoney(e.id, { amount: e.kind === 'saving' && e.amount < 0 ? -n : n, category: e.kind === 'saving' ? 'Savings' : eCat, note: eNote, day: eDay.trim() });
+    if (err) return setEErr(err);
+    setEditId(null);
+  };
   const noSpend = !!life.noSpend[today];
   const spentToday = life.money.some(e => e.day === today && e.kind === 'expense');
 
@@ -164,24 +185,49 @@ export default function MoneyTab() {
       <Card>
         <SectionTitle>RECENT</SectionTitle>
         {recent.length === 0 ? <Empty>Nothing logged yet.</Empty> : recent.map((e, i) => (
-          <View key={e.id} style={[s.entry, i > 0 && s.entryDivider]}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.strong}>{e.kind === 'saving' ? (e.amount < 0 ? 'Savings withdrawal' : 'Savings deposit') : e.category}{e.note ? ` · ${e.note}` : ''}</Text>
-              <Text style={s.dim}>{e.day}</Text>
+          editId === e.id ? (
+            <View key={e.id} style={[s.editBox, i > 0 && s.entryDivider]}>
+              <Text style={s.k}>EDIT {KIND_LABEL[e.kind].toUpperCase()}</Text>
+              <View style={s.twoCol}>
+                <Field label="AMOUNT" value={eAmount} onChangeText={setEAmount} numeric suffix={CUR} />
+                <Field label="DATE (YYYY-MM-DD)" value={eDay} onChangeText={setEDay} maxLength={10} />
+              </View>
+              {e.kind !== 'saving' && (
+                <View style={s.chips}>
+                  {(e.kind === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map(c => <Chip key={c} label={c} active={eCat === c} color={M.color} onPress={() => setECat(c)} />)}
+                </View>
+              )}
+              <Field label="NOTE" value={eNote} onChangeText={setENote} maxLength={120} />
+              <ErrorText>{eErr}</ErrorText>
+              <View style={s.chips}>
+                <Btn small label="SAVE CHANGES" color={M.color} onPress={() => saveEdit(e)} />
+                <Btn small ghost label="CANCEL" onPress={() => setEditId(null)} />
+              </View>
             </View>
-            <Text style={[s.amt, { color: e.kind === 'expense' ? Colors.text : e.amount < 0 ? Colors.wrong : Colors.jade }]}>
-              {e.kind === 'expense' ? '−' : e.amount < 0 ? '−' : '+'}{CUR}{fmtMoney(Math.abs(e.amount))}
-            </Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={confirm === e.id ? 'Confirm delete entry' : 'Delete entry'}
-              onPress={() => { if (confirm === e.id) { deleteMoney(e.id); setConfirm(null); } else setConfirm(e.id); }}
-              style={s.del} activeOpacity={0.7}
-            >
-              <Text style={[s.delText, confirm === e.id && { color: Colors.wrong }]}>{confirm === e.id ? 'Delete?' : '✕'}</Text>
-            </TouchableOpacity>
-          </View>
+          ) : (
+            <View key={e.id} style={[s.entry, i > 0 && s.entryDivider]}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.strong}>{e.kind === 'saving' ? (e.amount < 0 ? 'Savings withdrawal' : 'Savings deposit') : e.category}{e.note ? ` · ${e.note}` : ''}</Text>
+                <Text style={s.dim}>{e.day}</Text>
+              </View>
+              <Text style={[s.amt, { color: e.kind === 'expense' ? Colors.text : e.amount < 0 ? Colors.wrong : Colors.jade }]}>
+                {e.kind === 'expense' ? '−' : e.amount < 0 ? '−' : '+'}{CUR}{fmtMoney(Math.abs(e.amount))}
+              </Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit entry" onPress={() => startEdit(e)} style={s.del} activeOpacity={0.7}>
+                <Text style={s.delText}>✎</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={confirm === e.id ? 'Confirm delete entry' : 'Delete entry'}
+                onPress={() => { if (confirm === e.id) { deleteMoney(e.id); setConfirm(null); } else setConfirm(e.id); }}
+                style={s.del} activeOpacity={0.7}
+              >
+                <Text style={[s.delText, confirm === e.id && { color: Colors.wrong }]}>{confirm === e.id ? 'Delete?' : '✕'}</Text>
+              </TouchableOpacity>
+            </View>
+          )
         ))}
+        {sorted.length > shown && <Btn small ghost label={`SHOW MORE (${sorted.length - shown} older)`} onPress={() => setShown(n => n + 15)} />}
       </Card>
 
       {/* TARGETS */}
@@ -215,6 +261,7 @@ const s = StyleSheet.create({
   paceMark: { position: 'absolute', top: -3, bottom: -3, width: 2, backgroundColor: Colors.borderStrong },
   entry: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
   entryDivider: { borderTopWidth: 1, borderTopColor: Colors.border },
+  editBox: { gap: 10, paddingVertical: 10 },
   amt: { fontSize: 14, fontFamily: Fonts.hud },
   del: { minWidth: 36, height: 32, alignItems: 'center', justifyContent: 'center' },
   delText: { color: Colors.textMuted, fontSize: 13, fontFamily: Fonts.body, fontWeight: '700' },

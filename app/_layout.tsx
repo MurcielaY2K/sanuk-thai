@@ -74,7 +74,6 @@ export default function RootLayout() {
         <Stack.Screen name="lesson" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="conversation" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="account" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="session" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="write" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="read" options={{ animation: 'slide_from_bottom' }} />

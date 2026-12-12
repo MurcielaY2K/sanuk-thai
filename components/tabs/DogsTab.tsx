@@ -4,7 +4,7 @@ import { Screen, Card, SectionTitle, Btn, Chip, Field, Empty, ErrorText, Bar, pa
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
 import {
-  DOMAIN_META, DOG_LOG_META, DogLogKind, addDays, dueLabel, parseDay, daysBetween, isValidDay,
+  DOMAIN_META, DOG_LOG_META, DogLogKind, Dog, Reminder, addDays, dueLabel, daysBetween, isValidDay,
 } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/typography';
@@ -13,6 +13,7 @@ const M = DOMAIN_META.dogs;
 const EMOJIS = ['🐕', '🐶', '🦮', '🐩', '🐕‍🦺', '🐺'];
 const PRESETS = ['Vaccine', 'Rabies booster', 'Flea & tick', 'Deworming', 'Vet check-up', 'Grooming'];
 const QUICK: DogLogKind[] = ['walk', 'feed', 'meds', 'groom', 'vet'];
+const REPEATS: [number | null, string][] = [[null, 'Once'], [30, '30 days'], [90, '3 months'], [180, '6 months'], [365, 'Yearly']];
 
 function ageText(birthday: string | null, today: string): string {
   if (!birthday) return '';
@@ -23,6 +24,38 @@ function ageText(birthday: string | null, today: string): string {
   return y >= 1 ? `${y}y ${m}m` : `${Math.max(0, m)}m`;
 }
 
+type DogValues = { name: string; breed: string; birthday: string | null; emoji: string; notes: string };
+
+// One form for adding a dog and for editing one.
+function DogForm({ initial, onSave, onCancel }: {
+  initial?: Dog; onSave: (v: DogValues) => string | null; onCancel?: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? '');
+  const [breed, setBreed] = useState(initial?.breed ?? '');
+  const [birth, setBirth] = useState(initial?.birthday ?? '');
+  const [emoji, setEmoji] = useState(initial?.emoji ?? '🐕');
+  const [notes, setNotes] = useState(initial?.notes ?? '');
+  const [err, setErr] = useState<string | null>(null);
+  const submit = () => {
+    const e = onSave({ name, breed, birthday: birth.trim() ? birth.trim() : null, emoji, notes });
+    setErr(e);
+  };
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={s.chips}>{EMOJIS.map(e => <Chip key={e} label={e} active={emoji === e} color={M.color} onPress={() => setEmoji(e)} />)}</View>
+      <View style={s.twoCol}>
+        <Field label="NAME" value={name} onChangeText={setName} maxLength={30} />
+        <Field label="BREED" value={breed} onChangeText={setBreed} maxLength={40} placeholder="optional" />
+      </View>
+      <Field label="BIRTHDAY (YYYY-MM-DD)" value={birth} onChangeText={setBirth} placeholder="optional, e.g. 2021-04-17" maxLength={10} />
+      <Field label="NOTES" value={notes} onChangeText={setNotes} multiline maxLength={300} placeholder="allergies, vet name, microchip…" />
+      <ErrorText>{err}</ErrorText>
+      <Btn label={initial ? 'SAVE CHANGES' : 'SAVE DOG'} color={M.color} onPress={submit} />
+      {onCancel && <Btn ghost label="CANCEL" onPress={onCancel} />}
+    </View>
+  );
+}
+
 export default function DogsTab() {
   const { life, today } = useLife();
   const st = useLifeStore.getState();
@@ -30,15 +63,17 @@ export default function DogsTab() {
   const dogs = life.dogs;
   const dogName = (id: string) => dogs.find(d => d.id === id)?.name ?? '?';
 
-  // who a quick-log applies to (everyone unless switched off)
+  // who a quick-log applies to (everyone unless switched off), and on which day
   const [off, setOff] = useState<string[]>([]);
   const active = dogs.filter(d => !off.includes(d.id));
+  const [when, setWhen] = useState<'today' | 'yesterday'>('today');
+  const logDay = when === 'today' ? today : addDays(today, -1);
   const [flash, setFlash] = useState<string | null>(null);
   const say = (m: string) => { setFlash(m); setTimeout(() => setFlash(null), 1800); };
   const quick = (kind: DogLogKind) => {
     if (!active.length) return say('Pick at least one dog');
-    st.logDog(active.map(d => d.id), kind);
-    say(`✓ ${DOG_LOG_META[kind].label} · ${active.map(d => d.name).join(', ')}`);
+    st.logDog(active.map(d => d.id), kind, undefined, logDay);
+    say(`✓ ${DOG_LOG_META[kind].label} · ${active.map(d => d.name).join(', ')}${when === 'yesterday' ? ' (yesterday)' : ''}`);
   };
 
   // weigh
@@ -49,23 +84,16 @@ export default function DogsTab() {
     if (active.length !== 1) return setKgErr('Select exactly one dog to log a weight.');
     if (n === null || Number.isNaN(n) || n <= 0 || n > 120) return setKgErr('Enter a weight in kg (0–120).');
     setKgErr(null); setKg('');
-    st.logDog([active[0].id], 'weigh', { value: Math.round(n * 10) / 10 });
+    st.logDog([active[0].id], 'weigh', { value: Math.round(n * 10) / 10 }, logDay);
     say(`✓ ${active[0].name} · ${n} kg`);
   };
 
-  // add dog
+  // add / edit dogs
   const [adding, setAdding] = useState(false);
-  const [nName, setNName] = useState(''); const [nBreed, setNBreed] = useState('');
-  const [nBirth, setNBirth] = useState(''); const [nEmoji, setNEmoji] = useState('🐕'); const [nNotes, setNNotes] = useState('');
-  const [dogErr, setDogErr] = useState<string | null>(null);
-  const addDog = () => {
-    const e = st.addDog({ name: nName, breed: nBreed, birthday: nBirth.trim() ? nBirth.trim() : null, emoji: nEmoji, notes: nNotes });
-    if (e) return setDogErr(e);
-    setDogErr(null); setNName(''); setNBreed(''); setNBirth(''); setNNotes(''); setAdding(false);
-  };
+  const [editingDog, setEditingDog] = useState<string | null>(null);
   const [confirmDog, setConfirmDog] = useState<string | null>(null);
 
-  // reminders
+  // reminders (add + edit share the same fields)
   const [rDog, setRDog] = useState<string | null>(null);
   const [rTitle, setRTitle] = useState('');
   const [rDue, setRDue] = useState(addDays(today, 30));
@@ -79,6 +107,17 @@ export default function DogsTab() {
     setRErr(null); setRTitle('');
   };
   const reminders = [...life.reminders].sort((a, b) => (a.due < b.due ? -1 : 1));
+  const [editRem, setEditRem] = useState<string | null>(null);
+  const [erTitle, setErTitle] = useState('');
+  const [erDue, setErDue] = useState('');
+  const [erEvery, setErEvery] = useState<number | null>(null);
+  const [erErr, setErErr] = useState<string | null>(null);
+  const startEditRem = (r: Reminder) => { setEditRem(r.id); setErTitle(r.title); setErDue(r.due); setErEvery(r.everyDays); setErErr(null); };
+  const saveEditRem = (id: string) => {
+    const e = st.updateReminder(id, { title: erTitle, due: erDue.trim(), everyDays: erEvery });
+    if (e) return setErErr(e);
+    setEditRem(null);
+  };
   const [confirmLog, setConfirmLog] = useState<string | null>(null);
 
   // targets
@@ -101,16 +140,11 @@ export default function DogsTab() {
       {showForm && (
         <Card>
           <SectionTitle>{dogs.length ? 'ADD ANOTHER DOG' : 'ADD YOUR FIRST DOG'}</SectionTitle>
-          <View style={s.chips}>{EMOJIS.map(e => <Chip key={e} label={e} active={nEmoji === e} color={M.color} onPress={() => setNEmoji(e)} />)}</View>
-          <View style={s.twoCol}>
-            <Field label="NAME" value={nName} onChangeText={setNName} maxLength={30} />
-            <Field label="BREED" value={nBreed} onChangeText={setNBreed} maxLength={40} placeholder="optional" />
-          </View>
-          <Field label="BIRTHDAY (YYYY-MM-DD)" value={nBirth} onChangeText={setNBirth} placeholder="optional, e.g. 2021-04-17" maxLength={10} />
-          <Field label="NOTES" value={nNotes} onChangeText={setNNotes} multiline maxLength={300} placeholder="allergies, vet name, microchip…" />
-          <ErrorText>{dogErr}</ErrorText>
-          <Btn label="SAVE DOG" color={M.color} onPress={addDog} />
-          {dogs.length > 0 && <Btn ghost label="CANCEL" onPress={() => { setAdding(false); setDogErr(null); }} />}
+          <DogForm
+            key={dogs.length}
+            onSave={v => { const e = st.addDog(v); if (!e) setAdding(false); return e; }}
+            onCancel={dogs.length ? () => setAdding(false) : undefined}
+          />
         </Card>
       )}
 
@@ -123,6 +157,10 @@ export default function DogsTab() {
                 <Chip key={d.id} label={`${d.emoji} ${d.name}`} color={M.color} active={!off.includes(d.id)}
                   onPress={() => setOff(o => (o.includes(d.id) ? o.filter(x => x !== d.id) : [...o, d.id]))} />
               ))}
+            </View>
+            <View style={s.chips}>
+              <Chip label="Today" active={when === 'today'} color={M.color} onPress={() => setWhen('today')} />
+              <Chip label="Yesterday" active={when === 'yesterday'} color={M.color} onPress={() => setWhen('yesterday')} />
             </View>
             <View style={s.quickGrid}>
               {QUICK.map(k => (
@@ -142,6 +180,14 @@ export default function DogsTab() {
           <View style={{ gap: 12 }}>
             <SectionTitle right={!showForm ? <Btn small ghost label="+ DOG" onPress={() => setAdding(true)} /> : undefined}>TODAY</SectionTitle>
             {dogs.map(d => {
+              if (editingDog === d.id) {
+                return (
+                  <Card key={d.id}>
+                    <SectionTitle>EDIT {d.name.toUpperCase()}</SectionTitle>
+                    <DogForm initial={d} onSave={v => { const e = st.updateDog(d.id, v); if (!e) setEditingDog(null); return e; }} onCancel={() => setEditingDog(null)} />
+                  </Card>
+                );
+              }
               const logs = life.dogLogs.filter(l => l.dogId === d.id);
               const walks = logs.filter(l => l.day === today && l.kind === 'walk').length;
               const meals = logs.filter(l => l.day === today && l.kind === 'feed').length;
@@ -155,6 +201,9 @@ export default function DogsTab() {
                       <Text style={s.dogName}>{d.name}</Text>
                       <Text style={s.dim}>{[d.breed, age, weight ? `${weight.value} kg` : ''].filter(Boolean).join(' · ') || 'no details yet'}</Text>
                     </View>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Edit ${d.name}`} onPress={() => { setEditingDog(d.id); setConfirmDog(null); }} style={s.del} activeOpacity={0.7}>
+                      <Text style={s.delText}>✎</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity accessibilityRole="button" accessibilityLabel={confirmDog === d.id ? `Confirm remove ${d.name}` : `Remove ${d.name}`}
                       onPress={() => { if (confirmDog === d.id) { st.deleteDog(d.id); setConfirmDog(null); } else setConfirmDog(d.id); }} style={s.del} activeOpacity={0.7}>
                       <Text style={[s.delText, confirmDog === d.id && { color: Colors.wrong }]}>{confirmDog === d.id ? 'Remove + logs?' : '✕'}</Text>
@@ -180,6 +229,21 @@ export default function DogsTab() {
             <SectionTitle>🩺 REMINDERS</SectionTitle>
             {reminders.length === 0 ? <Empty>No reminders. Add vaccines, meds, flea & tick…</Empty> : reminders.map((r, i) => {
               const late = r.due < today;
+              if (editRem === r.id) {
+                return (
+                  <View key={r.id} style={[s.addBox, i > 0 && s.divider, { borderTopWidth: i > 0 ? 1 : 0 }]}>
+                    <Text style={s.k}>EDIT REMINDER · {dogName(r.dogId).toUpperCase()}</Text>
+                    <Field label="TITLE" value={erTitle} onChangeText={setErTitle} maxLength={60} />
+                    <Field label="DUE (YYYY-MM-DD)" value={erDue} onChangeText={setErDue} maxLength={10} />
+                    <View style={s.chips}>{REPEATS.map(([n, l]) => <Chip key={l} label={l} active={erEvery === n} color={M.color} onPress={() => setErEvery(n)} />)}</View>
+                    <ErrorText>{erErr}</ErrorText>
+                    <View style={s.chips}>
+                      <Btn small label="SAVE CHANGES" color={M.color} onPress={() => saveEditRem(r.id)} />
+                      <Btn small ghost label="CANCEL" onPress={() => setEditRem(null)} />
+                    </View>
+                  </View>
+                );
+              }
               return (
                 <View key={r.id} style={[s.rem, i > 0 && s.divider]}>
                   <View style={{ flex: 1 }}>
@@ -187,6 +251,9 @@ export default function DogsTab() {
                     <Text style={[s.dim, late && { color: Colors.wrong, fontWeight: '700' }]}>{dueLabel(r.due, today)} · {r.due}{r.everyDays ? ` · every ${r.everyDays}d` : ''}</Text>
                   </View>
                   <Btn small label={r.everyDays ? 'DONE ↻' : 'DONE'} accessibilityLabel={`Mark ${r.title} done`} color={M.color} onPress={() => st.completeReminder(r.id)} />
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Edit reminder ${r.title}`} onPress={() => startEditRem(r)} style={s.del} activeOpacity={0.7}>
+                    <Text style={s.delText}>✎</Text>
+                  </TouchableOpacity>
                   <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Delete reminder ${r.title}`} onPress={() => st.deleteReminder(r.id)} style={s.del} activeOpacity={0.7}>
                     <Text style={s.delText}>✕</Text>
                   </TouchableOpacity>
@@ -204,10 +271,7 @@ export default function DogsTab() {
                 {[['+7d', 7], ['+30d', 30], ['+3m', 90], ['+1y', 365]].map(([l, n]) => <Chip key={l as string} label={l as string} active={false} onPress={() => setRDue(addDays(today, n as number))} />)}
               </View>
               <Text style={s.k}>REPEATS</Text>
-              <View style={s.chips}>
-                {([[null, 'Once'], [30, '30 days'], [90, '3 months'], [180, '6 months'], [365, 'Yearly']] as [number | null, string][]).map(([n, l]) =>
-                  <Chip key={l} label={l} active={rEvery === n} color={M.color} onPress={() => setREvery(n)} />)}
-              </View>
+              <View style={s.chips}>{REPEATS.map(([n, l]) => <Chip key={l} label={l} active={rEvery === n} color={M.color} onPress={() => setREvery(n)} />)}</View>
               <ErrorText>{rErr}</ErrorText>
               <Btn label="ADD REMINDER" color={M.color} onPress={addReminder} />
               {!isValidDay(rDue.trim()) && <Text style={s.dim}>Date format: 2026-12-31</Text>}
@@ -256,11 +320,11 @@ const s = StyleSheet.create({
   quickGrid: { flexDirection: 'row', gap: 8 },
   quickBtn: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: 12, borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: M.color + '22' },
   quickLabel: { color: Colors.text, fontSize: 9, fontFamily: Fonts.hud, letterSpacing: 1 },
-  dogHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  dogHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dogName: { color: Colors.text, fontSize: 20, fontFamily: Fonts.display, fontWeight: '700' },
-  rem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  rem: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8 },
   divider: { borderTopWidth: 1, borderTopColor: Colors.border },
   addBox: { gap: 10, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 12, marginTop: 4 },
   del: { minWidth: 36, height: 32, alignItems: 'center', justifyContent: 'center' },
-  delText: { color: Colors.textMuted, fontSize: 13, fontFamily: Fonts.body, fontWeight: '700' },
+  delText: { color: Colors.textMuted, fontSize: 14, fontFamily: Fonts.body, fontWeight: '700' },
 });

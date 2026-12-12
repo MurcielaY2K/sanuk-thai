@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../constants/storageKeys';
 import {
   LifeState, emptyState, DEFAULT_TARGETS, Targets, HealthDay, MoneyEntry, MoneyKind,
-  Dog, DogLog, DogLogKind, Reminder, Domain, dayKey, isValidDay, nextDue, uid,
+  Dog, DogLog, DogLogKind, Reminder, Domain, dayKey, isValidDay, nextDue, uid, daysBetween,
 } from '../lib/life';
 
 // All personal data lives here, on this device. Nothing in this store is ever
@@ -25,14 +25,17 @@ interface LifeStore extends LifeState {
   addHealth: (day: string, field: 'workoutMin' | 'water', delta: number) => void;
 
   addMoney: (e: { kind: MoneyKind; amount: number; category: string; note: string; day?: string }) => string | null;
+  updateMoney: (id: string, p: { amount: number; category: string; note: string; day: string }) => string | null;
   deleteMoney: (id: string) => void;
   setNoSpend: (day: string, on: boolean) => void;
 
   addDog: (d: { name: string; breed: string; birthday: string | null; emoji: string; notes: string }) => string | null;
+  updateDog: (id: string, d: { name: string; breed: string; birthday: string | null; emoji: string; notes: string }) => string | null;
   deleteDog: (id: string) => void;
-  logDog: (dogIds: string[], kind: DogLogKind, extra?: { minutes?: number; value?: number; note?: string }) => void;
+  logDog: (dogIds: string[], kind: DogLogKind, extra?: { minutes?: number; value?: number; note?: string }, day?: string) => void;
   deleteDogLog: (id: string) => void;
   addReminder: (r: { dogId: string; title: string; due: string; everyDays: number | null }) => string | null;
+  updateReminder: (id: string, r: { title: string; due: string; everyDays: number | null }) => string | null;
   completeReminder: (id: string) => void;
   deleteReminder: (id: string) => void;
 
@@ -184,8 +187,10 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       }
       const keys = Object.keys(patch) as (keyof HealthDay)[];
       const firstField = keys.find(k => patch[k] !== undefined && cur[k] === undefined);
+      // Fixing up an older day is always allowed, but only today and yesterday earn XP.
+      const age = daysBetween(day, dayKey());
       commit({ health: { ...get().health, [day]: merged } },
-        firstField ? { domain: 'health', key: `h:${firstField}:${day}`, amount: 10 } : undefined);
+        firstField && age >= 0 && age <= 1 ? { domain: 'health', key: `h:${firstField}:${day}`, amount: 10 } : undefined);
     },
 
     addHealth: (day, field, delta) => {
@@ -206,6 +211,16 @@ export const useLifeStore = create<LifeStore>((set, get) => {
         n < 5 ? { domain: 'money', key: `m:${d}:${n}`, amount: kind === 'saving' && amount > 0 ? 8 : 3 } : undefined);
       return null;
     },
+    updateMoney: (id, p) => {
+      const cur = get().money.find(e => e.id === id);
+      if (!cur) return 'That entry no longer exists.';
+      if (!isValidDay(p.day)) return 'Date must look like 2026-12-31.';
+      if (!Number.isFinite(p.amount) || p.amount === 0) return 'Enter an amount.';
+      if (cur.kind !== 'saving' && p.amount < 0) return 'Amount must be positive.';
+      if (Math.abs(p.amount) > 1e9) return 'That amount is too large.';
+      commit({ money: get().money.map(e => (e.id === id ? { ...e, amount: p.amount, category: p.category, note: p.note.trim().slice(0, 120), day: p.day } : e)) });
+      return null;
+    },
     deleteMoney: (id) => commit({ money: get().money.filter(e => e.id !== id) }),
     setNoSpend: (day, on) => {
       const ns = { ...get().noSpend };
@@ -220,15 +235,21 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       commit({ dogs: [...get().dogs, dog] });
       return null;
     },
+    updateDog: (id, d) => {
+      if (!d.name.trim()) return 'Give your dog a name.';
+      if (d.birthday && !isValidDay(d.birthday)) return 'Birthday must look like 2021-04-17.';
+      commit({ dogs: get().dogs.map(x => (x.id === id ? { ...x, name: d.name.trim().slice(0, 30), breed: d.breed.trim().slice(0, 40), birthday: d.birthday, emoji: d.emoji, notes: d.notes.trim().slice(0, 300) } : x)) });
+      return null;
+    },
     deleteDog: (id) => commit({
       dogs: get().dogs.filter(d => d.id !== id),
       dogLogs: get().dogLogs.filter(l => l.dogId !== id),
       reminders: get().reminders.filter(r => r.dogId !== id),
     }),
 
-    logDog: (dogIds, kind, extra) => {
+    logDog: (dogIds, kind, extra, onDay) => {
       const now = Date.now();
-      const day = dayKey();
+      const day = onDay && isValidDay(onDay) ? onDay : dayKey();
       const valid = dogIds.filter(id => get().dogs.some(d => d.id === id));
       if (!valid.length) return;
       const logs: DogLog[] = valid.map(dogId => ({ id: uid(), dogId, day, ts: now, kind, ...extra }));
@@ -247,6 +268,12 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       if (!get().dogs.some(d => d.id === dogId)) return 'Pick a dog.';
       const r: Reminder = { id: uid(), dogId, title: title.trim().slice(0, 60), due, everyDays: everyDays && everyDays > 0 ? Math.round(everyDays) : null };
       commit({ reminders: [...get().reminders, r] });
+      return null;
+    },
+    updateReminder: (id, r) => {
+      if (!r.title.trim()) return 'Give the reminder a title.';
+      if (!isValidDay(r.due)) return 'Date must look like 2026-12-31.';
+      commit({ reminders: get().reminders.map(x => (x.id === id ? { ...x, title: r.title.trim().slice(0, 60), due: r.due, everyDays: r.everyDays && r.everyDays > 0 ? Math.round(r.everyDays) : null } : x)) });
       return null;
     },
     completeReminder: (id) => {

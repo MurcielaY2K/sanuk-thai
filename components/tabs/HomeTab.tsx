@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions, Platform } from 'react-native';
 import { router } from 'expo-router';
-import { Screen, Card, SectionTitle, Bar, Chip, ErrorText } from '../life/ui';
-import StatusRing from '../StatusRing';
+import { Screen, Card, SectionTitle, Bar, Chip, ErrorText, Btn } from '../life/ui';
+import Hero3D from '../hero3d/Hero3D';
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
 import { pickPortrait } from '../../lib/photo';
-import { DOMAINS, DOMAIN_META, Domain, levelOf, levelProgress, Stat, TabTarget, daysBetween } from '../../lib/life';
+import { DOMAINS, DOMAIN_META, Domain, levelOf, levelProgress, TabTarget, daysBetween } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/typography';
 
@@ -14,10 +14,18 @@ const DOMAIN_TAB: Record<Domain, TabTarget> = { language: 'thai', health: 'healt
 
 export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
   const { width } = useWindowDimensions();
-  const ringW = Math.min(width - 32, 420);
+  const heroW = Math.min(width - 32, 440);
+  const heroH = Math.round(heroW * 1.1);
   const { life, today, stats, quests, streak, xp, level, levelPct, totalXp, score } = useLife();
   const setPortrait = useLifeStore(s => s.setPortrait);
   const [photoErr, setPhotoErr] = useState<string | null>(null);
+  // Focus defaults to your weakest area until you pick one yourself.
+  const [picked, setPicked] = useState<string | null>(null);
+  const scored = stats.filter(x => x.score !== null);
+  const weakest = scored.length ? scored.reduce((a, b) => (b.score! < a.score! ? b : a)) : stats[0];
+  const focus = stats.find(x => x.id === picked) ?? weakest;
+  const nextQuest = quests.find(q => !q.done && q.domain === focus.domain);
+  const fm = DOMAIN_META[focus.domain];
 
   const changePhoto = async () => {
     setPhotoErr(null);
@@ -49,15 +57,36 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
         </TouchableOpacity>
       }
     >
-      <Card style={{ paddingHorizontal: 0, paddingVertical: 8, alignItems: 'center' }}>
-        <StatusRing
-          width={ringW}
-          portrait={life.portrait}
+      <View style={[s.hero, Platform.OS === 'web' ? { boxShadow: `0 3px 0 0 ${Colors.borderStrong}` } as any : {}]}>
+        <Hero3D
+          width={heroW - 4}
+          height={heroH}
           stats={stats}
+          quests={quests}
+          portrait={life.portrait}
+          level={level}
+          levelPct={levelPct}
           score={score}
+          selectedId={focus.id}
+          onSelect={setPicked}
+          onOpen={id => { const st = stats.find(x => x.id === id); if (st) onGo(DOMAIN_TAB[st.domain]); }}
           onPortrait={changePhoto}
-          onNode={(st: Stat) => onGo(DOMAIN_TAB[st.domain])}
         />
+      </View>
+
+      <Card style={{ borderColor: fm.dark }}>
+        <View style={s.focusRow}>
+          <View style={[s.focusScore, { backgroundColor: fm.color }]}>
+            <Text style={s.focusScoreText}>{focus.score ?? '–'}</Text>
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[s.focusName, { color: fm.dark }]}>{fm.emoji}  {focus.label} · {focus.value}</Text>
+            <Text style={s.focusHint}>{focus.hint}</Text>
+          </View>
+        </View>
+        {nextQuest && <Text style={s.focusNext}>Next: {nextQuest.title}</Text>}
+        {!picked && scored.length > 0 && <Text style={s.small}>Your weakest area this week — tap another label to look at it.</Text>}
+        <Btn small label={`OPEN ${fm.label.toUpperCase()} ›`} color={fm.color} onPress={() => onGo(DOMAIN_TAB[focus.domain])} />
       </Card>
       <ErrorText>{photoErr}</ErrorText>
 
@@ -144,6 +173,13 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
 }
 
 const s = StyleSheet.create({
+  hero: { alignSelf: 'center', borderRadius: 18, borderWidth: 2, borderColor: Colors.borderStrong, overflow: 'hidden', backgroundColor: '#f3f2ee', marginBottom: 3 },
+  focusRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  focusScore: { width: 54, height: 54, borderRadius: 14, borderWidth: 2, borderColor: Colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
+  focusScoreText: { color: Colors.onBrand, fontSize: 22, fontFamily: Fonts.hud },
+  focusName: { fontSize: 12, fontFamily: Fonts.hud, letterSpacing: 1 },
+  focusHint: { color: Colors.text, fontSize: 14, fontFamily: Fonts.body, fontWeight: '600' },
+  focusNext: { color: Colors.textDim, fontSize: 13, fontFamily: Fonts.body },
   gear: { width: 44, height: 44, borderRadius: 12, borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: Colors.card, alignItems: 'center', justifyContent: 'center' },
   gearText: { fontSize: 22, color: Colors.text },
   levelRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
