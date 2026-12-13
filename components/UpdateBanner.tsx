@@ -55,7 +55,7 @@ export default function UpdateBanner() {
         <Text style={styles.emoji}>✨</Text>
         <View style={styles.textCol}>
           <Text style={styles.title}>Update ready!</Text>
-          <Text style={styles.sub}>A new version of Sanuk Thai is available.</Text>
+          <Text style={styles.sub}>A new version of LifeStats is available.</Text>
         </View>
         <TouchableOpacity accessibilityRole="button"
           style={styles.btn}

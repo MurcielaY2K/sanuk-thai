@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { router } from 'expo-router';
 import { Screen, Card, SectionTitle, Btn, Chip, Field, Empty, ErrorText, Bar, parseNum } from '../life/ui';
 import { useLife } from '../../lib/useLife';
-import { useLifeStore } from '../../store/lifeStore';
+import { useLifeStore, dogImageKey } from '../../store/lifeStore';
+import { useStoredImage } from '../../lib/useImage';
 import {
   DOMAIN_META, DOG_LOG_META, DogLogKind, Dog, Reminder, addDays, dueLabel, daysBetween, isValidDay,
 } from '../../lib/life';
@@ -14,6 +16,15 @@ const EMOJIS = ['🐕', '🐶', '🦮', '🐩', '🐕‍🦺', '🐺'];
 const PRESETS = ['Vaccine', 'Rabies booster', 'Flea & tick', 'Deworming', 'Vet check-up', 'Grooming'];
 const QUICK: DogLogKind[] = ['walk', 'feed', 'meds', 'groom', 'vet'];
 const REPEATS: [number | null, string][] = [[null, 'Once'], [30, '30 days'], [90, '3 months'], [180, '6 months'], [365, 'Yearly']];
+
+function DogAvatar({ dog }: { dog: Dog }) {
+  const uri = useStoredImage(dogImageKey(dog.id), dog.hasPhoto);
+  return (
+    <View style={s.avatar}>
+      {uri ? <Image source={{ uri }} style={{ width: 52, height: 52 }} resizeMode="cover" accessibilityLabel={`Photo of ${dog.name}`} /> : <Text style={{ fontSize: 30 }}>{dog.emoji}</Text>}
+    </View>
+  );
+}
 
 function ageText(birthday: string | null, today: string): string {
   if (!birthday) return '';
@@ -90,7 +101,6 @@ export default function DogsTab() {
 
   // add / edit dogs
   const [adding, setAdding] = useState(false);
-  const [editingDog, setEditingDog] = useState<string | null>(null);
   const [confirmDog, setConfirmDog] = useState<string | null>(null);
 
   // reminders (add + edit share the same fields)
@@ -180,14 +190,6 @@ export default function DogsTab() {
           <View style={{ gap: 12 }}>
             <SectionTitle right={!showForm ? <Btn small ghost label="+ DOG" onPress={() => setAdding(true)} /> : undefined}>TODAY</SectionTitle>
             {dogs.map(d => {
-              if (editingDog === d.id) {
-                return (
-                  <Card key={d.id}>
-                    <SectionTitle>EDIT {d.name.toUpperCase()}</SectionTitle>
-                    <DogForm initial={d} onSave={v => { const e = st.updateDog(d.id, v); if (!e) setEditingDog(null); return e; }} onCancel={() => setEditingDog(null)} />
-                  </Card>
-                );
-              }
               const logs = life.dogLogs.filter(l => l.dogId === d.id);
               const walks = logs.filter(l => l.day === today && l.kind === 'walk').length;
               const meals = logs.filter(l => l.day === today && l.kind === 'feed').length;
@@ -196,14 +198,14 @@ export default function DogsTab() {
               return (
                 <Card key={d.id}>
                   <View style={s.dogHead}>
-                    <Text style={{ fontSize: 34 }}>{d.emoji}</Text>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open ${d.name}'s page`} onPress={() => router.push(`/dog?id=${d.id}`)} activeOpacity={0.8}>
+                      <DogAvatar dog={d} />
+                    </TouchableOpacity>
                     <View style={{ flex: 1 }}>
                       <Text style={s.dogName}>{d.name}</Text>
                       <Text style={s.dim}>{[d.breed, age, weight ? `${weight.value} kg` : ''].filter(Boolean).join(' · ') || 'no details yet'}</Text>
                     </View>
-                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Edit ${d.name}`} onPress={() => { setEditingDog(d.id); setConfirmDog(null); }} style={s.del} activeOpacity={0.7}>
-                      <Text style={s.delText}>✎</Text>
-                    </TouchableOpacity>
+                    <Btn small label="DETAILS ›" accessibilityLabel={`Details and records for ${d.name}`} color={M.color} onPress={() => router.push(`/dog?id=${d.id}`)} />
                     <TouchableOpacity accessibilityRole="button" accessibilityLabel={confirmDog === d.id ? `Confirm remove ${d.name}` : `Remove ${d.name}`}
                       onPress={() => { if (confirmDog === d.id) { st.deleteDog(d.id); setConfirmDog(null); } else setConfirmDog(d.id); }} style={s.del} activeOpacity={0.7}>
                       <Text style={[s.delText, confirmDog === d.id && { color: Colors.wrong }]}>{confirmDog === d.id ? 'Remove + logs?' : '✕'}</Text>
@@ -320,7 +322,8 @@ const s = StyleSheet.create({
   quickGrid: { flexDirection: 'row', gap: 8 },
   quickBtn: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: 12, borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: M.color + '22' },
   quickLabel: { color: Colors.text, fontSize: 9, fontFamily: Fonts.hud, letterSpacing: 1 },
-  dogHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dogHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  avatar: { width: 52, height: 52, borderRadius: 26, overflow: 'hidden', borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: Colors.bgInset, alignItems: 'center', justifyContent: 'center' },
   dogName: { color: Colors.text, fontSize: 20, fontFamily: Fonts.display, fontWeight: '700' },
   rem: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8 },
   divider: { borderTopWidth: 1, borderTopColor: Colors.border },

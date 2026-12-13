@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>LifeStats icon generator</title>
+<!-- Renders the app icons. Open with ?mode=icon|adaptive|favicon|og and ?size=1024.
+     Used by hand (see README "Icons"): the canvas is exposed as window.__png(). -->
+<canvas id="c"></canvas>
+<script>
+const q = new URLSearchParams(location.search);
+const mode = q.get('mode') || 'icon';
+const size = +(q.get('size') || 1024);
+const OUT = [[0.10, 0.16], [0.40, 0.00], [0.90, 0.07], [1.00, 0.50], [0.82, 0.96], [0.30, 1.00], [0.00, 0.60]];
+const INK = '#17150f', PAPER = '#f0eee7', EMBER = '#ff5c1e';
+const DOM = ['#8f7be8', '#3f9d58', '#dfa300', '#3f8fd4'];
+const c = document.getElementById('c');
+
+function slab(g, cx, cy, S, depth) {
+  const pts = OUT.map(([x, y]) => [cx + (x - 0.5) * S, cy - (y - 0.5) * S]);
+  const path = (dx, dy) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x + dx, y + dy) : g.moveTo(x + dx, y + dy))); g.closePath(); };
+  // extruded edge
+  for (let i = depth; i > 0; i -= 1) { path(i * 0.9, i * 0.5); g.fillStyle = INK; g.fill(); }
+  path(0, 0);
+  const gr = g.createLinearGradient(cx - S / 2, cy - S / 2, cx + S / 2, cy + S / 2);
+  gr.addColorStop(0, '#cfc4fa'); gr.addColorStop(1, '#f6c2d2');
+  g.fillStyle = gr; g.fill();
+  g.save(); path(0, 0); g.clip();
+  g.fillStyle = 'rgba(255,255,255,0.88)';
+  g.beginPath(); g.arc(cx, cy - S * 0.12, S * 0.17, 0, 7); g.fill();
+  g.beginPath(); g.ellipse(cx, cy + S * 0.5, S * 0.34, S * 0.34, 0, 0, 7); g.fill();
+  // sheen
+  const sh = g.createLinearGradient(cx - S * 0.5, cy - S * 0.5, cx + S * 0.1, cy + S * 0.5);
+  sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(0.45, 'rgba(255,255,255,0.45)'); sh.addColorStop(0.6, 'rgba(255,255,255,0)');
+  g.fillStyle = sh; g.fillRect(cx - S, cy - S, S * 2, S * 2);
+  g.restore();
+  path(0, 0); g.lineWidth = Math.max(2, S * 0.025); g.strokeStyle = INK; g.lineJoin = 'round'; g.stroke();
+}
+
+function ring(g, cx, cy, R, dot, nodes, lit) {
+  const N = 72;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2 - Math.PI / 2;
+    const on = i / N < lit;
+    g.fillStyle = on ? EMBER : (i % 6 === 0 ? '#6e6a5d' : '#aaa699');
+    g.beginPath(); g.arc(cx + Math.cos(a) * R, cy + Math.sin(a) * R, i % 6 === 0 ? dot * 1.5 : dot, 0, 7); g.fill();
+  }
+  if (!nodes) return;
+  const ang = [-0.75, -0.1, 0.55, 1.25].map(x => x * Math.PI);
+  ang.forEach((a, i) => {
+    const x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R, r = R * 0.115;
+    g.fillStyle = INK; g.beginPath(); g.arc(x, y, r * 1.25, 0, 7); g.fill();
+    g.fillStyle = DOM[i]; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, 7); g.fill();
+  });
+}
+
+function mark(g, cx, cy, U, small) {
+  ring(g, cx, cy, U * 0.43, small ? U * 0.012 : U * 0.0085, !small, 0.62);
+  slab(g, cx, cy, U * 0.5, small ? U * 0.03 : U * 0.04);
+}
+
+if (mode === 'og') {
+  c.width = 1200; c.height = 630;
+  const g = c.getContext('2d');
+  g.fillStyle = PAPER; g.fillRect(0, 0, 1200, 630);
+  mark(g, 330, 315, 560, false);
+  g.fillStyle = INK; g.textBaseline = 'alphabetic';
+  g.font = '700 104px system-ui, "Segoe UI", sans-serif'; g.fillText('LifeStats', 640, 290);
+  g.font = '500 34px system-ui, sans-serif'; g.fillStyle = '#6e6a5d';
+  g.fillText('Personal performance dashboard', 644, 346);
+  const chips = [['Thai', DOM[0]], ['Health', DOM[1]], ['Money', DOM[2]], ['Dogs', DOM[3]]];
+  let x = 644;
+  g.font = '700 28px system-ui, sans-serif';
+  chips.forEach(([t, col]) => {
+    const w = g.measureText(t).width + 44;
+    g.fillStyle = col; g.strokeStyle = INK; g.lineWidth = 3;
+    g.beginPath(); g.roundRect(x, 396, w, 54, 27); g.fill(); g.stroke();
+    g.fillStyle = INK; g.fillText(t, x + 22, 433); x += w + 14;
+  });
+  g.font = '500 24px system-ui, sans-serif'; g.fillStyle = '#94907e';
+  g.fillText('Private · stored only on your device', 644, 520);
+} else {
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  if (mode !== 'adaptive') {
+    g.fillStyle = PAPER; g.fillRect(0, 0, size, size);
+  }
+  const U = mode === 'adaptive' ? size * 0.62 : size * 1.0;
+  mark(g, size / 2, size / 2, U * (mode === 'favicon' ? 1.45 : 1.0), mode === 'favicon');
+}
+window.__png = () => c.toDataURL('image/png');
+</script>

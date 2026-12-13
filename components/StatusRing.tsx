@@ -68,7 +68,8 @@ export default function StatusRing({ width, portrait, stats, score, onNode, onPo
       )}
 
       {stats.map((st, i) => {
-        const theta = (-112.5 + 45 * i) * Math.PI / 180;
+        // pairs of nodes straddle the top, then run clockwise round the ring
+        const theta = (-90 - 180 / stats.length + (360 / stats.length) * i) * Math.PI / 180;
         const c = Math.cos(theta), sn = Math.sin(theta);
         const nx = cx + R * c, ny = cy + R * sn;
         const lx = cx + c * (R + 18 + 36 * Math.abs(c));

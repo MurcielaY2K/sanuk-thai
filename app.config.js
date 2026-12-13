@@ -9,7 +9,7 @@ const BASE_PATH = process.env.EXPO_PUBLIC_BASE_PATH ?? '/sanuk-thai';
 
 module.exports = {
   expo: {
-    name: 'Sanuk Thai',
+    name: 'LifeStats',
     slug: 'sanuk-thai',
     version: '1.0.0',
     orientation: 'portrait',

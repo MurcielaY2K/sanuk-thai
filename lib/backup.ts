@@ -2,6 +2,7 @@ import { Platform, Share } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../constants/storageKeys';
 import { sanitize } from '../store/lifeStore';
+import { allImages, putImage, clearImages } from './imageStore';
 import { dayKey } from './life';
 
 // Your data lives only in this browser/device, so a backup file is the only
@@ -14,7 +15,9 @@ export async function buildBackup(): Promise<string> {
   const pairs = await AsyncStorage.multiGet(keys);
   const data: Record<string, string> = {};
   for (const [k, v] of pairs) if (v !== null) data[k] = v;
-  return JSON.stringify({ app: APP_ID, version: 1, exportedAt: new Date().toISOString(), data });
+  // Document and dog pictures live in their own store; they go in the file too.
+  const images = await allImages();
+  return JSON.stringify({ app: APP_ID, version: 2, exportedAt: new Date().toISOString(), data, images });
 }
 
 // Web: save a .json file. Native: open the share sheet.
@@ -49,7 +52,14 @@ export async function restoreBackup(json: string): Promise<string | null> {
   if (life) {
     try { sanitize(JSON.parse(life[1])); } catch { return 'The dashboard data in this backup is damaged.'; }
   }
+  // Pictures: replace the current set with the backup's.
+  const images = Object.entries((parsed.images ?? {}) as Record<string, unknown>)
+    .filter(([k, v]) => typeof v === 'string' && v.startsWith('data:image/') && /^(doc|dog):[\w-]+$/.test(k)) as [string, string][];
   await AsyncStorage.multiSet(entries);
+  try {
+    await clearImages();
+    for (const [k, v] of images) await putImage(k, v);
+  } catch { return 'Restored, but some pictures did not fit on this device.'; }
   return null;
 }
 

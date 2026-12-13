@@ -3,6 +3,7 @@ import { View, TouchableOpacity, Text, StyleSheet, Platform } from 'react-native
 import { Colors } from '../constants/colors';
 import { Fonts } from '../constants/typography';
 import PixelEmoji from './PixelEmoji';
+import HomeGlyph from './HomeGlyph';
 
 export type TabId = 'home' | 'thai' | 'health' | 'money' | 'dogs';
 
@@ -56,7 +57,7 @@ export default function BottomTabBar({ active, onPress }: Props) {
                 filter: `drop-shadow(0 0 6px ${tab.glowColor}99)`,
               } as any : {}),
             }, !isActive && styles.iconDim]}>
-              <PixelEmoji emoji={tab.icon} size={24} />
+              {tab.id === 'home' ? <HomeGlyph size={28} active={isActive} /> : <PixelEmoji emoji={tab.icon} size={24} />}
             </View>
             <Text style={[styles.label, { color: labelColor }]}>{tab.label}</Text>
           </TouchableOpacity>

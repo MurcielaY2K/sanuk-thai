@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Screen, Card, SectionTitle, Btn, Chip, Field, Stepper, BarChart, Empty, ErrorText, Bar, parseNum } from '../life/ui';
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
-import { DOMAIN_META, addDays, eachDay, parseDay, dailyMoveTarget, daysBetween } from '../../lib/life';
+import { DOMAIN_META, addDays, eachDay, parseDay, dailyMoveTarget, fmt1, HEAVY_DAY_DRINKS } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/typography';
 
@@ -42,18 +42,18 @@ export default function HealthTab() {
   // ── targets draft ──────────────────────────────────────────────────────
   const [tSleep, setTSleep] = useState(String(t.sleepHours));
   const [tMove, setTMove] = useState(String(t.workoutMinPerWeek));
-  const [tWater, setTWater] = useState(String(t.waterGlasses));
+  const [tAlc, setTAlc] = useState(String(t.alcoholMaxWeek));
   const [tWeight, setTWeight] = useState(t.weightGoalKg ? String(t.weightGoalKg) : '');
   const [tErr, setTErr] = useState<string | null>(null);
   const [tSaved, setTSaved] = useState(false);
   const saveTargets = () => {
-    const sl = parseNum(tSleep), mv = parseNum(tMove), wa = parseNum(tWater), wg = parseNum(tWeight);
+    const sl = parseNum(tSleep), mv = parseNum(tMove), al = parseNum(tAlc), wg = parseNum(tWeight);
     if (sl === null || Number.isNaN(sl) || sl < 3 || sl > 14) return setTErr('Sleep target should be 3–14 hours.');
     if (mv === null || Number.isNaN(mv) || mv < 10 || mv > 2000) return setTErr('Weekly activity should be 10–2000 minutes.');
-    if (wa === null || Number.isNaN(wa) || wa < 1 || wa > 30) return setTErr('Water target should be 1–30 glasses.');
+    if (al === null || Number.isNaN(al) || al < 0 || al > 100) return setTErr('Alcohol limit should be 0–100 drinks a week.');
     if (wg !== null && (Number.isNaN(wg) || wg < 20 || wg > 400)) return setTErr('Weight goal should be 20–400 kg, or empty.');
     setTErr(null);
-    setTargets({ sleepHours: sl, workoutMinPerWeek: Math.round(mv), waterGlasses: Math.round(wa), weightGoalKg: wg });
+    setTargets({ sleepHours: sl, workoutMinPerWeek: Math.round(mv), alcoholMaxWeek: Math.round(al * 10) / 10, weightGoalKg: wg });
     setTSaved(true);
     setTimeout(() => setTSaved(false), 1500);
   };
@@ -64,6 +64,11 @@ export default function HealthTab() {
   const sleepStat = stats.find(x => x.id === 'sleep')!;
   const moveStat = stats.find(x => x.id === 'move')!;
   const weekMin = week.reduce((n, d) => n + (life.health[d]?.workoutMin ?? 0), 0);
+  const drinks7 = week.reduce((n, d) => n + (life.health[d]?.alcohol ?? 0), 0);
+  const freeDays = week.filter(d => (life.health[d]?.alcohol ?? 0) === 0).length;
+  const heavy = week.filter(d => (life.health[d]?.alcohol ?? 0) >= HEAVY_DAY_DRINKS).length;
+  const alcStat = stats.find(x => x.id === 'alcohol')!;
+  const addDrink = (n: number) => logHealth(day, { alcohol: Math.max(0, Math.round(((h.alcohol ?? 0) + n) * 10) / 10) });
 
   // ── weight history ─────────────────────────────────────────────────────
   const weights = Object.entries(life.health)
@@ -114,10 +119,9 @@ export default function HealthTab() {
         </View>
       </Card>
 
-      {/* WATER + MOOD */}
+      {/* MOOD */}
       <Card>
-        <SectionTitle>💧 WATER · 🙂 MOOD</SectionTitle>
-        <Stepper label={`GLASSES (GOAL ${t.waterGlasses})`} value={h.water ?? 0} onChange={v => logHealth(day, { water: v })} step={1} min={0} max={30} unit="🥛" color={M.dark} />
+        <SectionTitle>🙂 MOOD</SectionTitle>
         <View style={s.moodRow}>
           {MOODS.map((m, i) => (
             <TouchableOpacity
@@ -134,6 +138,28 @@ export default function HealthTab() {
             </TouchableOpacity>
           ))}
         </View>
+      </Card>
+
+      {/* ALCOHOL */}
+      <Card>
+        <SectionTitle right={<Text style={[s.dim, alcStat.score !== null && alcStat.score < 60 && { color: Colors.wrong, fontWeight: '700' }]}>{alcStat.score === null ? '' : `score ${alcStat.score}`}</Text>}>🍺 ALCOHOL</SectionTitle>
+        <Text style={s.dim}>
+          Only log the days you drink — a day with nothing logged counts as alcohol-free.
+        </Text>
+        <Stepper label={back === 0 ? 'STANDARD DRINKS TODAY' : 'STANDARD DRINKS THAT DAY'} value={h.alcohol ?? 0} onChange={v => logHealth(day, { alcohol: v })} step={0.5} min={0} max={40} decimals={1} color={Colors.wrong} />
+        <View style={s.quick}>
+          <Btn small label="+ BEER" accessibilityLabel="Add a beer" color={Colors.goldDeep + '55'} onPress={() => addDrink(1.3)} />
+          <Btn small label="+ WINE" accessibilityLabel="Add a glass of wine" color={Colors.goldDeep + '55'} onPress={() => addDrink(1.4)} />
+          <Btn small label="+ SPIRIT" accessibilityLabel="Add a shot of spirits" color={Colors.goldDeep + '55'} onPress={() => addDrink(1.3)} />
+          <Btn small ghost label="UNDO" accessibilityLabel="Remove one drink" onPress={() => addDrink(-1)} />
+        </View>
+        <View style={s.cols3}>
+          <View style={{ flex: 1, gap: 2 }}><Text style={s.k}>LAST 7 DAYS</Text><Text style={[s.v, drinks7 > t.alcoholMaxWeek && { color: Colors.wrong }]}>{fmt1(drinks7)} <Text style={s.dim}>/ {t.alcoholMaxWeek}</Text></Text></View>
+          <View style={{ flex: 1, gap: 2 }}><Text style={s.k}>FREE DAYS</Text><Text style={s.v}>{freeDays} <Text style={s.dim}>/ 7</Text></Text></View>
+          <View style={{ flex: 1, gap: 2 }}><Text style={s.k}>HEAVY DAYS</Text><Text style={[s.v, heavy > 0 && { color: Colors.wrong }]}>{heavy}</Text></View>
+        </View>
+        <Bar pct={drinks7 / Math.max(1, t.alcoholMaxWeek)} color={drinks7 > t.alcoholMaxWeek ? Colors.wrong : M.color} height={10} />
+        <Text style={s.fine}>1 standard drink = 10 g of pure alcohol: about a 330 ml beer, a 150 ml glass of wine or a 40 ml shot (each ≈ 1.3). {HEAVY_DAY_DRINKS}+ in one day counts as heavy.</Text>
       </Card>
 
       {/* WEIGHT */}
@@ -177,9 +203,9 @@ export default function HealthTab() {
         <Text style={s.chartTitle}>Active minutes</Text>
         <BarChart color={Colors.ember} goal={dailyMoveTarget(t)} unit="min"
           data={week.map(d => ({ label: lab(d), value: life.health[d]?.workoutMin ?? null, highlight: d === today }))} />
-        <Text style={s.chartTitle}>Water (glasses)</Text>
-        <BarChart color={Colors.cyan} goal={t.waterGlasses} unit="glasses"
-          data={week.map(d => ({ label: lab(d), value: life.health[d]?.water ?? null, highlight: d === today }))} />
+        <Text style={s.chartTitle}>Standard drinks — dashed line is your weekly limit spread over 7 days</Text>
+        <BarChart color={Colors.wrong} goal={t.alcoholMaxWeek / 7} unit="drinks"
+          data={week.map(d => ({ label: lab(d), value: life.health[d]?.alcohol || null, highlight: d === today }))} />
       </Card>
 
       {/* TARGETS */}
@@ -190,7 +216,7 @@ export default function HealthTab() {
           <Field label="ACTIVE / WEEK" value={tMove} onChangeText={setTMove} numeric suffix="min" />
         </View>
         <View style={s.twoCol}>
-          <Field label="WATER / DAY" value={tWater} onChangeText={setTWater} numeric suffix="glasses" />
+          <Field label="ALCOHOL MAX / WEEK" value={tAlc} onChangeText={setTAlc} numeric suffix="drinks" />
           <Field label="WEIGHT GOAL" value={tWeight} onChangeText={setTWeight} numeric suffix="kg" placeholder="optional" />
         </View>
         <ErrorText>{tErr}</ErrorText>
@@ -214,6 +240,10 @@ const s = StyleSheet.create({
   histRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3, borderTopWidth: 1, borderTopColor: Colors.border },
   chartTitle: { color: Colors.textDim, fontSize: 12, fontFamily: Fonts.body, marginTop: 4 },
   twoCol: { flexDirection: 'row', gap: 10 },
+  cols3: { flexDirection: 'row', gap: 8 },
+  k: { color: Colors.textDim, fontSize: 9, fontFamily: Fonts.hud, letterSpacing: 1.5 },
+  v: { color: Colors.text, fontSize: 20, fontFamily: Fonts.hud },
+  fine: { color: Colors.textMuted, fontSize: 11, fontFamily: Fonts.body, lineHeight: 15 },
   dayRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dayBtn: { width: 44, height: 44, borderRadius: 12, borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: Colors.card, alignItems: 'center', justifyContent: 'center' },
   dayArrow: { fontSize: 26, color: Colors.text, lineHeight: 30 },

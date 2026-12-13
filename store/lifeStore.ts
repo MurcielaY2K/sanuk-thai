@@ -3,8 +3,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../constants/storageKeys';
 import {
   LifeState, emptyState, DEFAULT_TARGETS, Targets, HealthDay, MoneyEntry, MoneyKind,
-  Dog, DogLog, DogLogKind, Reminder, Domain, dayKey, isValidDay, nextDue, uid, daysBetween,
+  Dog, DogLog, DogLogKind, Reminder, DocItem, DocKind, Domain, dayKey, isValidDay, nextDue, uid, daysBetween,
 } from '../lib/life';
+import { putImage, deleteImage, getImage } from '../lib/imageStore';
+
+export const docImageKey = (id: string) => `doc:${id}`;
+export const dogImageKey = (id: string) => `dog:${id}`;
+
+export type DogProfile = Omit<Dog, 'id' | 'hasPhoto'>;
+export type DocFields = Omit<DocItem, 'id' | 'hasImage'>;
 
 // All personal data lives here, on this device. Nothing in this store is ever
 // sent to a server.
@@ -14,6 +21,8 @@ type Awardable = Exclude<Domain, 'language'>;
 interface LifeStore extends LifeState {
   portrait: string | null;
   isLoaded: boolean;
+  // bumped whenever a stored picture changes, so open screens re-read it
+  imgRev: Record<string, number>;
 
   load: () => Promise<void>;
   replaceAll: (s: LifeState) => void;
@@ -22,16 +31,20 @@ interface LifeStore extends LifeState {
   setPortrait: (dataUrl: string | null) => void;
 
   logHealth: (day: string, patch: Partial<HealthDay>) => void;
-  addHealth: (day: string, field: 'workoutMin' | 'water', delta: number) => void;
+  addHealth: (day: string, field: 'workoutMin' | 'alcohol', delta: number) => void;
 
   addMoney: (e: { kind: MoneyKind; amount: number; category: string; note: string; day?: string }) => string | null;
   updateMoney: (id: string, p: { amount: number; category: string; note: string; day: string }) => string | null;
   deleteMoney: (id: string) => void;
   setNoSpend: (day: string, on: boolean) => void;
 
-  addDog: (d: { name: string; breed: string; birthday: string | null; emoji: string; notes: string }) => string | null;
-  updateDog: (id: string, d: { name: string; breed: string; birthday: string | null; emoji: string; notes: string }) => string | null;
+  addDog: (d: Partial<DogProfile> & { name: string }) => string | null;
+  updateDog: (id: string, d: Partial<DogProfile>) => string | null;
+  setDogPhoto: (id: string, dataUrl: string | null) => Promise<string | null>;
   deleteDog: (id: string) => void;
+  addDoc: (d: DocFields, image: string | null) => Promise<string | null>;
+  updateDoc: (id: string, d: Partial<DocFields>, image?: string | null) => Promise<string | null>;
+  deleteDoc: (id: string) => void;
   logDog: (dogIds: string[], kind: DogLogKind, extra?: { minutes?: number; value?: number; note?: string }, day?: string) => void;
   deleteDogLog: (id: string) => void;
   addReminder: (r: { dogId: string; title: string; due: string; everyDays: number | null }) => string | null;
@@ -46,7 +59,7 @@ interface LifeStore extends LifeState {
 function snapshot(s: LifeStore): LifeState {
   return {
     version: 1, name: s.name, createdDay: s.createdDay, targets: s.targets, health: s.health,
-    money: s.money, noSpend: s.noSpend, dogs: s.dogs, dogLogs: s.dogLogs, reminders: s.reminders,
+    money: s.money, noSpend: s.noSpend, dogs: s.dogs, dogLogs: s.dogLogs, reminders: s.reminders, docs: s.docs,
     thaiXp: s.thaiXp, xp: s.xp, awarded: s.awarded,
   };
 }
@@ -77,7 +90,7 @@ export function sanitize(raw: unknown): LifeState {
     wordGoal: Math.max(0, num(t.wordGoal, DEFAULT_TARGETS.wordGoal)),
     sleepHours: Math.max(1, num(t.sleepHours, DEFAULT_TARGETS.sleepHours)),
     workoutMinPerWeek: Math.max(1, num(t.workoutMinPerWeek, DEFAULT_TARGETS.workoutMinPerWeek)),
-    waterGlasses: Math.max(1, num(t.waterGlasses, DEFAULT_TARGETS.waterGlasses)),
+    alcoholMaxWeek: clampN(num(t.alcoholMaxWeek, DEFAULT_TARGETS.alcoholMaxWeek), 0, 100),
     weightGoalKg: numOrNull(t.weightGoalKg),
     monthlyBudget: numOrNull(t.monthlyBudget),
     savingsGoal: numOrNull(t.savingsGoal),
@@ -92,7 +105,7 @@ export function sanitize(raw: unknown): LifeState {
       const d: HealthDay = {};
       if (typeof h.sleepH === 'number' && h.sleepH >= 0 && h.sleepH <= 24) d.sleepH = h.sleepH;
       if (typeof h.workoutMin === 'number' && h.workoutMin >= 0 && h.workoutMin <= 1440) d.workoutMin = h.workoutMin;
-      if (typeof h.water === 'number' && h.water >= 0 && h.water <= 100) d.water = h.water;
+      if (typeof h.alcohol === 'number' && h.alcohol >= 0 && h.alcohol <= 100) d.alcohol = h.alcohol;
       if (typeof h.weightKg === 'number' && h.weightKg > 0 && h.weightKg < 700) d.weightKg = h.weightKg;
       if (typeof h.mood === 'number' && h.mood >= 1 && h.mood <= 5) d.mood = Math.round(h.mood);
       out.health[day] = d;
@@ -108,7 +121,14 @@ export function sanitize(raw: unknown): LifeState {
   if (isObj(raw.noSpend)) for (const d of Object.keys(raw.noSpend)) if (isValidDay(d)) out.noSpend[d] = true;
   if (Array.isArray(raw.dogs)) {
     out.dogs = raw.dogs.filter((d: any) => isObj(d) && typeof d.id === 'string' && typeof d.name === 'string' && d.name.trim())
-      .map((d: any) => ({ id: d.id, name: d.name.slice(0, 30), breed: String(d.breed ?? '').slice(0, 40), birthday: typeof d.birthday === 'string' && isValidDay(d.birthday) ? d.birthday : null, emoji: String(d.emoji || '🐕').slice(0, 8), notes: String(d.notes ?? '').slice(0, 300) }));
+      .map((d: any): Dog => ({
+        id: d.id, name: d.name.slice(0, 30), breed: String(d.breed ?? '').slice(0, 40),
+        birthday: typeof d.birthday === 'string' && isValidDay(d.birthday) ? d.birthday : null,
+        emoji: String(d.emoji || '🐕').slice(0, 8), notes: String(d.notes ?? '').slice(0, 600),
+        sex: d.sex === 'm' || d.sex === 'f' ? d.sex : '', color: String(d.color ?? '').slice(0, 40),
+        microchip: String(d.microchip ?? '').slice(0, 30), neutered: typeof d.neutered === 'boolean' ? d.neutered : null,
+        vet: String(d.vet ?? '').slice(0, 60), vetPhone: String(d.vetPhone ?? '').slice(0, 30), hasPhoto: d.hasPhoto === true,
+      }));
   }
   const dogIds = new Set(out.dogs.map(d => d.id));
   const kinds = ['walk', 'feed', 'meds', 'vet', 'groom', 'weigh'];
@@ -120,6 +140,17 @@ export function sanitize(raw: unknown): LifeState {
     out.reminders = raw.reminders.filter((r: any) => isObj(r) && typeof r.id === 'string' && dogIds.has(r.dogId) && isValidDay(r.due) && typeof r.title === 'string')
       .map((r: any) => ({ id: r.id, dogId: r.dogId, title: r.title.slice(0, 60), due: r.due, everyDays: Number.isFinite(r.everyDays) && r.everyDays > 0 ? Math.round(r.everyDays) : null }));
   }
+  const DOC_KINDS = ['passport', 'visa', 'licence', 'id', 'insurance', 'vaccine', 'medical', 'pedigree', 'other'];
+  if (Array.isArray(raw.docs)) {
+    out.docs = raw.docs.filter((d: any) => isObj(d) && typeof d.id === 'string' && DOC_KINDS.includes(d.kind)
+      && (d.owner === 'me' || dogIds.has(d.owner)) && typeof d.title === 'string')
+      .map((d: any): DocItem => ({
+        id: d.id, owner: d.owner, kind: d.kind, title: d.title.slice(0, 60),
+        date: typeof d.date === 'string' && isValidDay(d.date) ? d.date : null,
+        expires: typeof d.expires === 'string' && isValidDay(d.expires) ? d.expires : null,
+        number: String(d.number ?? '').slice(0, 40), notes: String(d.notes ?? '').slice(0, 300), hasImage: d.hasImage === true,
+      }));
+  }
   if (isObj(raw.thaiXp)) for (const [d, v] of Object.entries(raw.thaiXp)) if (isValidDay(d) && typeof v === 'number' && v >= 0) out.thaiXp[d] = v;
   if (isObj(raw.xp)) out.xp = { health: Math.max(0, num(raw.xp.health, 0)), money: Math.max(0, num(raw.xp.money, 0)), dogs: Math.max(0, num(raw.xp.dogs, 0)) };
   if (isObj(raw.awarded)) for (const k of Object.keys(raw.awarded)) out.awarded[k] = true;
@@ -127,6 +158,24 @@ export function sanitize(raw: unknown): LifeState {
 }
 
 const clampNum = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+function clampN(n: number, lo: number, hi: number) { return Math.min(hi, Math.max(lo, n)); }
+
+const KINDS: DocKind[] = ['passport', 'visa', 'licence', 'id', 'insurance', 'vaccine', 'medical', 'pedigree', 'other'];
+function validateDoc(d: DocFields, dogs: Dog[]): string | null {
+  if (!KINDS.includes(d.kind)) return 'Pick what kind of document this is.';
+  if (!d.title.trim()) return 'Give it a title.';
+  if (d.owner !== 'me' && !dogs.some(g => g.id === d.owner)) return 'That dog no longer exists.';
+  if (d.date && !isValidDay(d.date)) return 'Dates must look like 2026-12-31.';
+  if (d.expires && !isValidDay(d.expires)) return 'Dates must look like 2026-12-31.';
+  return null;
+}
+function cleanDoc(d: DocFields): DocFields {
+  return {
+    owner: d.owner, kind: d.kind, title: d.title.trim().slice(0, 60),
+    date: d.date || null, expires: d.expires || null,
+    number: (d.number ?? '').trim().slice(0, 40), notes: (d.notes ?? '').trim().slice(0, 300),
+  };
+}
 
 export const useLifeStore = create<LifeStore>((set, get) => {
   // Apply a change, persist it, and optionally grant one-time XP.
@@ -146,6 +195,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
     ...emptyState(),
     portrait: null,
     isLoaded: false,
+    imgRev: {},
 
     load: async () => {
       try {
@@ -181,12 +231,13 @@ export const useLifeStore = create<LifeStore>((set, get) => {
         if (v === undefined || !Number.isFinite(v)) { delete merged[k]; continue; }
         merged[k] = k === 'sleepH' ? clampNum(v, 0, 24)
           : k === 'workoutMin' ? clampNum(v, 0, 1440)
-          : k === 'water' ? clampNum(Math.round(v), 0, 100)
+          : k === 'alcohol' ? clampNum(Math.round(v * 10) / 10, 0, 100)
           : k === 'weightKg' ? clampNum(v, 1, 700)
           : clampNum(Math.round(v), 1, 5);
       }
       const keys = Object.keys(patch) as (keyof HealthDay)[];
-      const firstField = keys.find(k => patch[k] !== undefined && cur[k] === undefined);
+      // Drinks are logged honestly, never rewarded: alcohol earns no XP.
+      const firstField = keys.find(k => k !== 'alcohol' && patch[k] !== undefined && cur[k] === undefined);
       // Fixing up an older day is always allowed, but only today and yesterday earn XP.
       const age = daysBetween(day, dayKey());
       commit({ health: { ...get().health, [day]: merged } },
@@ -228,24 +279,82 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       commit({ noSpend: ns }, on ? { domain: 'money', key: `ns:${day}`, amount: 5 } : undefined);
     },
 
-    addDog: ({ name, breed, birthday, emoji, notes }) => {
-      if (!name.trim()) return 'Give your dog a name.';
-      if (birthday && !isValidDay(birthday)) return 'Birthday must look like 2021-04-17.';
-      const dog: Dog = { id: uid(), name: name.trim().slice(0, 30), breed: breed.trim().slice(0, 40), birthday, emoji, notes: notes.trim().slice(0, 300) };
+    addDog: (d) => {
+      if (!d.name.trim()) return 'Give your dog a name.';
+      if (d.birthday && !isValidDay(d.birthday)) return 'Birthday must look like 2021-04-17.';
+      const dog: Dog = {
+        id: uid(), name: d.name.trim().slice(0, 30), breed: (d.breed ?? '').trim().slice(0, 40),
+        birthday: d.birthday ?? null, emoji: d.emoji ?? '🐕', notes: (d.notes ?? '').trim().slice(0, 600),
+        sex: d.sex ?? '', color: (d.color ?? '').trim().slice(0, 40), microchip: (d.microchip ?? '').trim().slice(0, 30),
+        neutered: d.neutered ?? null, vet: (d.vet ?? '').trim().slice(0, 60), vetPhone: (d.vetPhone ?? '').trim().slice(0, 30),
+        hasPhoto: false,
+      };
       commit({ dogs: [...get().dogs, dog] });
       return null;
     },
     updateDog: (id, d) => {
-      if (!d.name.trim()) return 'Give your dog a name.';
+      if (d.name !== undefined && !d.name.trim()) return 'Give your dog a name.';
       if (d.birthday && !isValidDay(d.birthday)) return 'Birthday must look like 2021-04-17.';
-      commit({ dogs: get().dogs.map(x => (x.id === id ? { ...x, name: d.name.trim().slice(0, 30), breed: d.breed.trim().slice(0, 40), birthday: d.birthday, emoji: d.emoji, notes: d.notes.trim().slice(0, 300) } : x)) });
+      commit({ dogs: get().dogs.map(x => (x.id !== id ? x : {
+        ...x, ...d,
+        name: (d.name ?? x.name).trim().slice(0, 30), breed: (d.breed ?? x.breed).trim().slice(0, 40),
+        notes: (d.notes ?? x.notes).trim().slice(0, 600), color: (d.color ?? x.color).trim().slice(0, 40),
+        microchip: (d.microchip ?? x.microchip).trim().slice(0, 30), vet: (d.vet ?? x.vet).trim().slice(0, 60),
+        vetPhone: (d.vetPhone ?? x.vetPhone).trim().slice(0, 30),
+        birthday: d.birthday === undefined ? x.birthday : d.birthday || null,
+      })) });
       return null;
     },
-    deleteDog: (id) => commit({
-      dogs: get().dogs.filter(d => d.id !== id),
-      dogLogs: get().dogLogs.filter(l => l.dogId !== id),
-      reminders: get().reminders.filter(r => r.dogId !== id),
-    }),
+    setDogPhoto: async (id, dataUrl) => {
+      try {
+        if (dataUrl) await putImage(dogImageKey(id), dataUrl); else await deleteImage(dogImageKey(id));
+      } catch (e: any) { return e?.message ?? 'Could not save the picture.'; }
+      set(prev => ({ imgRev: { ...prev.imgRev, [dogImageKey(id)]: (prev.imgRev[dogImageKey(id)] ?? 0) + 1 } }));
+      commit({ dogs: get().dogs.map(x => (x.id === id ? { ...x, hasPhoto: !!dataUrl } : x)) });
+      return null;
+    },
+    deleteDog: (id) => {
+      const gone = get().docs.filter(d => d.owner === id);
+      gone.forEach(d => { deleteImage(docImageKey(d.id)); });
+      deleteImage(dogImageKey(id));
+      commit({
+        dogs: get().dogs.filter(d => d.id !== id),
+        dogLogs: get().dogLogs.filter(l => l.dogId !== id),
+        reminders: get().reminders.filter(r => r.dogId !== id),
+        docs: get().docs.filter(d => d.owner !== id),
+      });
+    },
+
+    // ── documents & pictures ──────────────────────────────────────────────
+    addDoc: async (d, image) => {
+      const err = validateDoc(d, get().dogs);
+      if (err) return err;
+      const id = uid();
+      try { if (image) await putImage(docImageKey(id), image); }
+      catch (e: any) { return e?.message ?? 'Could not save the picture.'; }
+      const doc: DocItem = { ...cleanDoc(d), id, hasImage: !!image };
+      set(prev => ({ imgRev: { ...prev.imgRev, [docImageKey(id)]: 1 } }));
+      commit({ docs: [...get().docs, doc] });
+      return null;
+    },
+    updateDoc: async (id, d, image) => {
+      const cur = get().docs.find(x => x.id === id);
+      if (!cur) return 'That document no longer exists.';
+      const merged = { ...cur, ...d };
+      const err = validateDoc(merged, get().dogs);
+      if (err) return err;
+      try {
+        if (image) await putImage(docImageKey(id), image);
+        else if (image === null) await deleteImage(docImageKey(id));
+      } catch (e: any) { return e?.message ?? 'Could not save the picture.'; }
+      if (image !== undefined) set(prev => ({ imgRev: { ...prev.imgRev, [docImageKey(id)]: (prev.imgRev[docImageKey(id)] ?? 0) + 1 } }));
+      commit({ docs: get().docs.map(x => (x.id === id ? { ...cleanDoc(merged), id, hasImage: image === undefined ? x.hasImage : !!image } : x)) });
+      return null;
+    },
+    deleteDoc: (id) => {
+      deleteImage(docImageKey(id));
+      commit({ docs: get().docs.filter(d => d.id !== id) });
+    },
 
     logDog: (dogIds, kind, extra, onDay) => {
       const now = Date.now();

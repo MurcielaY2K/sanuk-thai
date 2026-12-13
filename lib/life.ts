@@ -18,7 +18,7 @@ export interface Targets {
   wordGoal: number;            // words mastered
   sleepHours: number;
   workoutMinPerWeek: number;
-  waterGlasses: number;
+  alcoholMaxWeek: number;      // standard drinks (10 g alcohol) per 7 days
   weightGoalKg: number | null;
   monthlyBudget: number | null;
   savingsGoal: number | null;
@@ -32,7 +32,7 @@ export const DEFAULT_TARGETS: Targets = {
   wordGoal: 500,
   sleepHours: 7.5,
   workoutMinPerWeek: 150,
-  waterGlasses: 8,
+  alcoholMaxWeek: 7,
   weightGoalKg: null,
   monthlyBudget: null,
   savingsGoal: null,
@@ -44,7 +44,7 @@ export const DEFAULT_TARGETS: Targets = {
 export interface HealthDay {
   sleepH?: number;
   workoutMin?: number;
-  water?: number;
+  alcohol?: number;            // standard drinks (10 g pure alcohol each); a day with none logged counts as alcohol-free
   weightKg?: number;
   mood?: number;               // 1–5
 }
@@ -69,6 +69,30 @@ export interface Dog {
   birthday: string | null;     // YYYY-MM-DD
   emoji: string;
   notes: string;
+  sex: '' | 'm' | 'f';
+  color: string;
+  microchip: string;
+  neutered: boolean | null;
+  vet: string;                 // clinic / vet name
+  vetPhone: string;
+  hasPhoto: boolean;           // the picture itself lives in the image store
+}
+
+// Pictures and papers: the file itself is kept in the image store (id → data
+// URL); this is the searchable record. owner is 'me' or a dog's id.
+export type DocKind =
+  | 'passport' | 'visa' | 'licence' | 'id' | 'insurance'
+  | 'vaccine' | 'medical' | 'pedigree' | 'other';
+export interface DocItem {
+  id: string;
+  owner: string;
+  kind: DocKind;
+  title: string;
+  date: string | null;         // issued / given
+  expires: string | null;      // expiry / next due
+  number: string;
+  notes: string;
+  hasImage: boolean;
 }
 
 export type DogLogKind = 'walk' | 'feed' | 'meds' | 'vet' | 'groom' | 'weigh';
@@ -111,6 +135,7 @@ export interface LifeState {
   dogs: Dog[];
   dogLogs: DogLog[];
   reminders: Reminder[];
+  docs: DocItem[];
   thaiXp: Record<string, number>;          // Thai XP earned per day
   xp: Record<Exclude<Domain, 'language'>, number>;   // language XP is the Thai lesson XP itself
   awarded: Record<string, true>;           // one-time XP awards already given
@@ -128,6 +153,7 @@ export function emptyState(today: string = dayKey()): LifeState {
     dogs: [],
     dogLogs: [],
     reminders: [],
+    docs: [],
     thaiXp: {},
     xp: { health: 0, money: 0, dogs: 0 },
     awarded: {},
@@ -183,7 +209,7 @@ export interface Ctx {
   thaiXpTotal: number;         // lifetime Thai lesson XP
 }
 
-export type StatId = 'lessons' | 'words' | 'sleep' | 'move' | 'budget' | 'savings' | 'walks' | 'care';
+export type StatId = 'lessons' | 'words' | 'sleep' | 'move' | 'alcohol' | 'budget' | 'savings' | 'walks' | 'care';
 
 export interface Stat {
   id: StatId;
@@ -192,6 +218,7 @@ export interface Stat {
   score: number | null;
   value: string;               // short text under the label
   hint: string;                // what to do about it
+  trend: number | null;        // change in score vs the previous 7 days (windowed stats only)
 }
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
@@ -245,7 +272,34 @@ export function fmtShort(n: number): string {
   return `${sign}${Math.round(a)}`;
 }
 
+// Alcohol: total standard drinks over the last 7 days against your weekly
+// limit — 100 at or under it, fading to 0 at double. A single heavy day
+// (5+ drinks) caps the score at 60 whatever the weekly total. Days with
+// nothing logged count as alcohol-free, so you only ever log when you drink.
+export const HEAVY_DAY_DRINKS = 5;
+export function alcoholScore(total: number, limit: number, heavyDays: number): number {
+  const base = limit <= 0 ? (total <= 0 ? 100 : 0) : total <= limit ? 100 : round(100 * clamp01(1 - (total - limit) / limit));
+  return heavyDays > 0 ? Math.min(base, 60) : base;
+}
+export const fmt1 = (n: number) => String(Math.round(n * 10) / 10);
+
+// Stat ids whose score is a rolling 7-day figure, so "previous 7 days" is meaningful.
+const WINDOWED: StatId[] = ['lessons', 'sleep', 'move', 'alcohol', 'walks'];
+
 export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
+  const now = computeStatsAt(s, ctx);
+  // Compare with the same measure one week earlier — needs 8+ days of history.
+  const weekAgo = addDays(ctx.today, -7);
+  if (weekAgo < s.createdDay) return now;
+  const before = computeStatsAt(s, { ...ctx, today: weekAgo });
+  return now.map(st => {
+    const b = before.find(x => x.id === st.id);
+    return WINDOWED.includes(st.id) && st.score !== null && b?.score != null
+      ? { ...st, trend: st.score - b.score } : st;
+  });
+}
+
+function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   const { today } = ctx;
   const t = s.targets;
   const out: Stat[] = [];
@@ -258,6 +312,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: lessons === null ? null : round(lessons * 100),
     value: `${s.thaiXp[today] ?? 0}/${t.thaiXpPerDay} xp`,
     hint: `Earn ${t.thaiXpPerDay} Thai XP a day`,
+    trend: null,
   });
 
   // Vocabulary mastery
@@ -266,6 +321,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: t.wordGoal > 0 ? round(clamp01(ctx.masteredWords / t.wordGoal) * 100) : null,
     value: `${ctx.masteredWords}/${t.wordGoal}`,
     hint: 'Master words with flashcard practice',
+    trend: null,
   });
 
   // Sleep
@@ -278,6 +334,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: sleep === null ? null : round(sleep * 100),
     value: lastSleep !== undefined ? `${lastSleep}h` : `goal ${t.sleepHours}h`,
     hint: `Sleep ${t.sleepHours}h a night`,
+    trend: null,
   });
 
   // Movement — rolling 7 days against the weekly target, prorated while new
@@ -289,6 +346,19 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: anyHealth ? round(clamp01(weekMin / moveTarget) * 100) : null,
     value: `${weekMin}/${t.workoutMinPerWeek}m`,
     hint: `${t.workoutMinPerWeek} active minutes a week`,
+    trend: null,
+  });
+
+  // Alcohol (standard drinks, last 7 days; unlogged days are alcohol-free)
+  const days7 = eachDay(addDays(today, -6), today);
+  const drinks7 = days7.reduce((n, d) => n + (s.health[d]?.alcohol ?? 0), 0);
+  const heavy = days7.filter(d => (s.health[d]?.alcohol ?? 0) >= HEAVY_DAY_DRINKS).length;
+  out.push({
+    id: 'alcohol', domain: 'health', label: 'ALCOHOL',
+    score: anyHealth ? alcoholScore(drinks7, t.alcoholMaxWeek, heavy) : null,
+    value: `${fmt1(drinks7)}/${t.alcoholMaxWeek} wk`,
+    hint: `Stay under ${t.alcoholMaxWeek} standard drinks a week, none in one sitting above ${HEAVY_DAY_DRINKS - 1}`,
+    trend: null,
   });
 
   // Budget
@@ -298,6 +368,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: t.monthlyBudget ? budgetScore(spent, t.monthlyBudget, today) : null,
     value: t.monthlyBudget ? `${fmtShort(spent)}/${fmtShort(t.monthlyBudget)}` : 'set budget',
     hint: 'Stay under your monthly pace',
+    trend: null,
   });
 
   // Savings
@@ -307,6 +378,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: t.savingsGoal ? round(clamp01(saved / t.savingsGoal) * 100) : null,
     value: t.savingsGoal ? `${fmtShort(saved)}/${fmtShort(t.savingsGoal)}` : 'set goal',
     hint: 'Move money into savings',
+    trend: null,
   });
 
   // Dog walks
@@ -323,6 +395,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: walkAvg === null ? null : round(walkAvg * 100),
     value: hasDogs ? `${walksToday}/${t.dogWalksPerDay * s.dogs.length} today` : 'add a dog',
     hint: `${t.dogWalksPerDay} walks per dog per day`,
+    trend: null,
   });
 
   // Dog care — share of reminders not overdue
@@ -333,6 +406,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
     score: total ? round(((total - overdue) / total) * 100) : null,
     value: total ? (overdue ? `${overdue} overdue` : 'on track') : 'add reminder',
     hint: 'Keep vet, meds and vaccines on time',
+    trend: null,
   });
 
   return out;
@@ -363,7 +437,6 @@ export function questsForDay(s: LifeState, day: string): Quest[] {
   q.push({ id: 'sleep', domain: 'health', title: 'Log last night’s sleep', progress: h.sleepH !== undefined ? `${h.sleepH}h` : '–', done: h.sleepH !== undefined, go: 'health' });
   const mv = dailyMoveTarget(t);
   q.push({ id: 'move', domain: 'health', title: `Move ${mv} minutes`, progress: `${h.workoutMin ?? 0}/${mv}`, done: (h.workoutMin ?? 0) >= mv, go: 'health' });
-  q.push({ id: 'water', domain: 'health', title: `Drink ${t.waterGlasses} glasses of water`, progress: `${h.water ?? 0}/${t.waterGlasses}`, done: (h.water ?? 0) >= t.waterGlasses, go: 'health' });
 
   const logged = s.money.some(e => e.day === day) || !!s.noSpend[day];
   q.push({ id: 'money', domain: 'money', title: 'Log spending (or mark a no-spend day)', progress: logged ? '✓' : '–', done: logged, go: 'money' });
@@ -429,3 +502,32 @@ export function dueLabel(due: string, today: string): string {
 }
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+// ── Documents ───────────────────────────────────────────────────────────────
+export type DocStatus = { level: 'none' | 'ok' | 'soon' | 'expired'; days: number | null };
+
+// How close a document's expiry is. Passports and visas get 180 days' notice
+// (many countries want 6 months' validity), other papers 60, dog vaccines 30.
+export function docStatus(d: Pick<DocItem, 'kind' | 'expires'>, today: string): DocStatus {
+  if (!d.expires || !isValidDay(d.expires)) return { level: 'none', days: null };
+  const days = daysBetween(today, d.expires);
+  const window = d.kind === 'passport' || d.kind === 'visa' ? 180 : d.kind === 'vaccine' || d.kind === 'medical' ? 30 : 60;
+  return { level: days < 0 ? 'expired' : days <= window ? 'soon' : 'ok', days };
+}
+
+export function docNotices(s: LifeState, today: string): { id: string; text: string; level: 'soon' | 'expired'; owner: string }[] {
+  const out: { id: string; text: string; level: 'soon' | 'expired'; owner: string }[] = [];
+  for (const d of s.docs) {
+    const st = docStatus(d, today);
+    if (st.level !== 'soon' && st.level !== 'expired') continue;
+    const who = d.owner === 'me' ? '' : ` (${s.dogs.find(g => g.id === d.owner)?.name ?? 'dog'})`;
+    const verb = d.owner !== 'me' && (d.kind === 'vaccine' || d.kind === 'medical') ? 'due' : 'expires';
+    out.push({
+      id: d.id, owner: d.owner, level: st.level,
+      text: st.level === 'expired'
+        ? `${d.title}${who} ${verb === 'due' ? 'was due' : 'expired'} ${-st.days!} day${st.days === -1 ? '' : 's'} ago`
+        : `${d.title}${who} ${verb} ${st.days === 0 ? 'today' : `in ${st.days} day${st.days === 1 ? '' : 's'}`}`,
+    });
+  }
+  return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'expired' ? -1 : 1));
+}

@@ -8,6 +8,7 @@ import { useSrsStore } from '../store/srsStore';
 import { pickPortrait } from '../lib/photo';
 import { exportBackup, restoreBackup, pickTextFile } from '../lib/backup';
 import { StorageKeys } from '../constants/storageKeys';
+import { clearImages } from '../lib/imageStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Colors } from '../constants/colors';
 import { Fonts } from '../constants/typography';
@@ -77,6 +78,7 @@ export default function SettingsScreen() {
   const doReset = async () => {
     setConfirmReset(false);
     await AsyncStorage.multiRemove([StorageKeys.life, StorageKeys.lifePortrait]);
+    await clearImages();
     await useLifeStore.getState().load();
     setDraftName('');
     say(true, 'Dashboard data cleared. Thai progress was not touched.');
@@ -104,10 +106,16 @@ export default function SettingsScreen() {
       </Card>
 
       <Card>
+        <SectionTitle>DOCUMENTS</SectionTitle>
+        <Text style={s.p}>Passport, visa, licence and other papers — with pictures.</Text>
+        <Btn label="MY DOCUMENTS ›" onPress={() => router.push('/documents')} />
+      </Card>
+
+      <Card>
         <SectionTitle>BACKUP</SectionTitle>
         <Text style={s.p}>
           Your data is stored only in this browser. If you clear site data or switch device it is gone — so save a
-          backup file now and then. It includes your dashboard and your Thai progress.
+          backup file now and then. It includes your dashboard, your Thai progress and every picture (dogs, passport, documents).
         </Text>
         <Btn label="DOWNLOAD BACKUP" onPress={doExport} />
         {Platform.OS === 'web' ? (
@@ -146,7 +154,7 @@ export default function SettingsScreen() {
           <Btn ghost label="CLEAR DASHBOARD DATA" onPress={() => setConfirmReset(true)} />
         ) : (
           <View style={s.warn} accessibilityRole="alert">
-            <Text style={s.warnText}>This deletes all health, money and dog data, your targets and your photo. Thai progress is kept. Download a backup first if unsure.</Text>
+            <Text style={s.warnText}>This deletes all health, money and dog data, your documents and pictures, your targets and your photo. Thai progress is kept. Download a backup first if unsure.</Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Btn small label="YES, DELETE IT" color={Colors.rose} onPress={doReset} />
               <Btn small ghost label="CANCEL" onPress={() => setConfirmReset(false)} />

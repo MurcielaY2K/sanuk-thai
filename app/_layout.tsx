@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
+import Head from 'expo-router/head';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StyleSheet, View } from 'react-native';
@@ -13,6 +14,7 @@ import { useLifeStore, startThaiXpTracking } from '../store/lifeStore';
 import { supabase } from '../lib/supabase';
 import UpdateBanner from '../components/UpdateBanner';
 import { track } from '../lib/analytics';
+import { APP_NAME, APP_TAGLINE } from '../constants/app';
 
 export default function RootLayout() {
   // Hydrate every store before ANY route renders. Routed screens
@@ -68,12 +70,15 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={styles.root}>
+      <Head><title>{`${APP_NAME} — ${APP_TAGLINE.toLowerCase()}`}</title></Head>
       <StatusBar style="light" backgroundColor={Colors.bg} />
-      <Stack screenOptions={{ headerShown: false }}>
+      <Stack screenOptions={{ title: APP_NAME, headerShown: false }}>
         <Stack.Screen name="index" options={{ animation: 'fade' }} />
         <Stack.Screen name="lesson" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="conversation" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="dog" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="documents" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="session" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="write" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="read" options={{ animation: 'slide_from_bottom' }} />

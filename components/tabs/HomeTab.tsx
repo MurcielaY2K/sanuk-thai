@@ -6,7 +6,7 @@ import Hero3D from '../hero3d/Hero3D';
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
 import { pickPortrait } from '../../lib/photo';
-import { DOMAINS, DOMAIN_META, Domain, levelOf, levelProgress, TabTarget, daysBetween } from '../../lib/life';
+import { DOMAINS, DOMAIN_META, Domain, levelOf, levelProgress, TabTarget, daysBetween, docNotices } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/typography';
 
@@ -25,6 +25,7 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
   const weakest = scored.length ? scored.reduce((a, b) => (b.score! < a.score! ? b : a)) : stats[0];
   const focus = stats.find(x => x.id === picked) ?? weakest;
   const nextQuest = quests.find(q => !q.done && q.domain === focus.domain);
+  const notices = docNotices(life, today);
   const fm = DOMAIN_META[focus.domain];
 
   const changePhoto = async () => {
@@ -52,9 +53,14 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
       title="Status"
       subtitle={life.name ? `${life.name} · day ${daysBetween(life.createdDay, today) + 1}` : `Day ${daysBetween(life.createdDay, today) + 1} · your life, levelled up`}
       right={
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Settings" onPress={() => router.push('/settings')} style={s.gear} activeOpacity={0.7}>
-          <Text style={s.gearText}>⚙︎</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="My documents" onPress={() => router.push('/documents')} style={s.gear} activeOpacity={0.7}>
+            <Text style={s.gearText}>🪪</Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Settings" onPress={() => router.push('/settings')} style={s.gear} activeOpacity={0.7}>
+            <Text style={s.gearText}>⚙︎</Text>
+          </TouchableOpacity>
+        </View>
       }
     >
       <View style={[s.hero, Platform.OS === 'web' ? { boxShadow: `0 3px 0 0 ${Colors.borderStrong}` } as any : {}]}>
@@ -82,6 +88,11 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[s.focusName, { color: fm.dark }]}>{fm.emoji}  {focus.label} · {focus.value}</Text>
             <Text style={s.focusHint}>{focus.hint}</Text>
+            {focus.trend !== null && (
+              <Text style={[s.small, { fontWeight: '700', color: focus.trend > 0 ? Colors.jade : focus.trend < 0 ? Colors.wrong : Colors.textDim }]}>
+                {focus.trend > 0 ? `▲ up ${focus.trend}` : focus.trend < 0 ? `▼ down ${-focus.trend}` : '= unchanged'} on the 7 days before
+              </Text>
+            )}
           </View>
         </View>
         {nextQuest && <Text style={s.focusNext}>Next: {nextQuest.title}</Text>}
@@ -105,6 +116,24 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
           </View>
         </View>
       </Card>
+
+      {notices.length > 0 && (
+        <Card color={Colors.wrongBg} style={{ borderColor: Colors.wrong, gap: 0, paddingVertical: 4 }}>
+          {notices.map((n, i) => (
+            <TouchableOpacity
+              key={n.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${n.text}. Open`}
+              onPress={() => router.push(n.owner === 'me' ? '/documents' : `/dog?id=${n.owner}`)}
+              activeOpacity={0.7}
+              style={[s.notice, i > 0 && s.questDivider]}
+            >
+              <Text style={s.noticeText}>{n.level === 'expired' ? '⛔' : '⚠️'}  {n.text}</Text>
+              <Text style={s.noticeGo}>›</Text>
+            </TouchableOpacity>
+          ))}
+        </Card>
+      )}
 
       <View>
         <SectionTitle right={<Text style={s.small}>{done}/{quests.length} done</Text>}>TODAY’S QUESTS</SectionTitle>
@@ -133,6 +162,33 @@ export default function HomeTab({ onGo }: { onGo: (t: TabTarget) => void }) {
         <Text style={[s.small, { marginTop: 6, textAlign: 'center' }]}>
           A day counts toward your streak when you finish at least half of these.
         </Text>
+      </View>
+
+      <View>
+        <SectionTitle right={<Text style={s.small}>vs the 7 days before</Text>}>PERFORMANCE · LAST 7 DAYS</SectionTitle>
+        <Card style={{ marginTop: 8, gap: 0, paddingVertical: 6 }}>
+          {stats.map((x, i) => {
+            const m = DOMAIN_META[x.domain];
+            const tr = x.trend;
+            return (
+              <TouchableOpacity
+                key={x.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${x.label}: ${x.score === null ? 'no data yet' : `score ${x.score}`}${tr === null ? '' : tr === 0 ? ', unchanged from the week before' : `, ${tr > 0 ? 'up' : 'down'} ${Math.abs(tr)} on the week before`}. Focus it`}
+                onPress={() => setPicked(x.id)}
+                activeOpacity={0.7}
+                style={[s.perf, i > 0 && s.questDivider]}
+              >
+                <Text style={[s.perfName, { color: m.dark }]}>{x.label}</Text>
+                <View style={{ flex: 1 }}><Bar pct={(x.score ?? 0) / 100} color={x.score === null ? Colors.border : m.color} height={8} /></View>
+                <Text style={s.perfScore}>{x.score ?? '–'}</Text>
+                <Text style={[s.perfTrend, tr !== null && tr > 0 && { color: Colors.jade }, tr !== null && tr < 0 && { color: Colors.wrong }]}>
+                  {tr === null ? '' : tr > 0 ? `▲${tr}` : tr < 0 ? `▼${-tr}` : '='}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </Card>
       </View>
 
       {todo.length > 0 && (
@@ -180,6 +236,13 @@ const s = StyleSheet.create({
   focusName: { fontSize: 12, fontFamily: Fonts.hud, letterSpacing: 1 },
   focusHint: { color: Colors.text, fontSize: 14, fontFamily: Fonts.body, fontWeight: '600' },
   focusNext: { color: Colors.textDim, fontSize: 13, fontFamily: Fonts.body },
+  notice: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, gap: 8 },
+  noticeText: { flex: 1, color: Colors.text, fontSize: 13, fontFamily: Fonts.body, fontWeight: '700' },
+  noticeGo: { color: Colors.textDim, fontSize: 22 },
+  perf: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9 },
+  perfName: { width: 70, fontSize: 9, fontFamily: Fonts.hud, letterSpacing: 1 },
+  perfScore: { width: 30, textAlign: 'right', color: Colors.text, fontSize: 13, fontFamily: Fonts.hud },
+  perfTrend: { width: 40, color: Colors.textMuted, fontSize: 11, fontFamily: Fonts.hud },
   gear: { width: 44, height: 44, borderRadius: 12, borderWidth: 2, borderColor: Colors.borderStrong, backgroundColor: Colors.card, alignItems: 'center', justifyContent: 'center' },
   gearText: { fontSize: 22, color: Colors.text },
   levelRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },

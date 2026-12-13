@@ -28,20 +28,24 @@ export default function Root({ children }: PropsWithChildren) {
             (script-src is deliberately omitted — Expo emits inline scripts.) */}
         <meta httpEquiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'" />
         <meta name="referrer" content="no-referrer" />
-        <title>Sanuk Thai — Learn Thai</title>
-        <meta name="description" content="Sanuk Thai: learn Thai with 3,100+ words, reading and writing practice, quizzes and a global leaderboard. Free to play, right in your browser." />
+        {/* <title> comes from <Head> in app/_layout.tsx: a second one here would sit behind the router's empty default */}
+        <meta name="description" content="LifeStats tracks your Thai study, health, money and dogs on one status screen: scores, daily quests and week-over-week trends. Private: everything stays on your device." />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="LifeStats" />
+        <meta name="application-name" content="LifeStats" />
         {/* Open Graph / social sharing */}
         <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="Sanuk Thai" />
-        <meta property="og:title" content="Sanuk Thai — Learn Thai" />
-        <meta property="og:description" content="Sanuk Thai: learn Thai with 3,100+ words, reading and writing practice, quizzes and a global leaderboard. Free to play, right in your browser." />
+        <meta property="og:site_name" content="LifeStats" />
+        <meta property="og:title" content="LifeStats — personal performance dashboard" />
+        <meta property="og:description" content="LifeStats tracks your Thai study, health, money and dogs on one status screen: scores, daily quests and week-over-week trends. Private: everything stays on your device." />
         <meta property="og:url" content={SITE_URL} />
         <meta property="og:image" content={OG_IMAGE} />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
         <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content="Sanuk Thai — Learn Thai" />
-        <meta name="twitter:description" content="Sanuk Thai: learn Thai with 3,100+ words, reading and writing practice, quizzes and a global leaderboard." />
+        <meta name="twitter:title" content="LifeStats — personal performance dashboard" />
+        <meta name="twitter:description" content="LifeStats tracks your Thai study, health, money and dogs on one status screen: scores, daily quests and week-over-week trends. Private: everything stays on your device." />
         <meta name="twitter:image" content={OG_IMAGE} />
         <link rel="apple-touch-icon" href={`${BASE_PATH}/apple-touch-icon.png`} />
         {/* Sanuk Spirit Realm — Google Fonts */}
@@ -119,7 +123,7 @@ export default function Root({ children }: PropsWithChildren) {
                     var d = el('load-fail', 'position:fixed;inset:0;z-index:99998;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;background:#f0eee7;color:#17150f;font:16px/1.5 system-ui,sans-serif;text-align:center');
                     d.textContent = '';
                     var p = document.createElement('div');
-                    p.textContent = "Sanuk Thai couldn't start. Please check your connection and reload.";
+                    p.textContent = "LifeStats couldn't start. Please check your connection and reload.";
                     var b = document.createElement('button');
                     b.textContent = 'Reload';
                     b.style.cssText = 'font:inherit;padding:10px 22px;border-radius:10px;border:2px solid #17150f;background:#ff5a1f;color:#17150f;cursor:pointer';
