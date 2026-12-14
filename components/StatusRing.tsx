@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image, Platform } from 'react-native';
 import { Colors } from '../constants/colors';
 import { Fonts } from '../constants/typography';
-import { DOMAIN_META, Stat } from '../lib/life';
+import type { HeroStat } from './hero3d/HeroScene';
 import PixelSprite from './PixelSprite';
 import { SPRITES } from '../data/sprites';
 
@@ -13,12 +13,12 @@ const DOTS = 72;
 const NODE = 34;
 const LABEL_W = 74;
 
-export default function StatusRing({ width, portrait, stats, score, onNode, onPortrait }: {
+export default function StatusRing({ width, portrait, nodes: stats, score, onNode, onPortrait }: {
   width: number;
   portrait: string | null;
-  stats: Stat[];
+  nodes: HeroStat[];
   score: number | null;
-  onNode: (s: Stat) => void;
+  onNode: (id: string) => void;
   onPortrait: () => void;
 }) {
   const cx = width / 2, cy = width / 2;
@@ -74,14 +74,14 @@ export default function StatusRing({ width, portrait, stats, score, onNode, onPo
         const nx = cx + R * c, ny = cy + R * sn;
         const lx = cx + c * (R + 18 + 36 * Math.abs(c));
         const ly = cy + sn * (R + 20 + 14 * Math.abs(sn));
-        const meta = DOMAIN_META[st.domain];
-        const label = `${st.label}: ${st.value}${st.score !== null ? `. Score ${st.score} out of 100` : '. Not enough data yet'}. ${st.hint}`;
+        const meta = { color: st.color, dark: st.dark };
+        const label = st.aria;
         return (
           <React.Fragment key={st.id}>
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={label}
-              onPress={() => onNode(st)}
+              onPress={() => onNode(st.id)}
               activeOpacity={0.8}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={[
@@ -96,7 +96,7 @@ export default function StatusRing({ width, portrait, stats, score, onNode, onPo
             <TouchableOpacity
               accessible={false}
               importantForAccessibility="no-hide-descendants"
-              onPress={() => onNode(st)}
+              onPress={() => onNode(st.id)}
               activeOpacity={0.7}
               style={[s.label, { left: lx - LABEL_W / 2, top: ly - 15 }]}
             >

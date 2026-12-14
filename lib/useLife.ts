@@ -4,8 +4,7 @@ import { useLifeStore } from '../store/lifeStore';
 import { useProgressStore } from '../store/progressStore';
 import { useSrsStore } from '../store/srsStore';
 import {
-  dayKey, computeStats, questsForDay, streak as calcStreak, domainXp, overallLevel, overallProgress,
-  overallScore, Ctx,
+  dayKey, allStats, questsForDay, streak as calcStreak, attrSummaries, overallScore, overallLevel, overallProgress, Ctx,
 } from './life';
 
 // Current local day, refreshed when the clock passes midnight or the tab
@@ -37,13 +36,12 @@ export function useLife() {
     [progress],
   );
   const ctx: Ctx = { today, masteredWords, thaiXpTotal };
-  const stats = computeStats(life, ctx);
+  const stats = allStats(life, ctx);
   const quests = questsForDay(life, today);
-  const streak = calcStreak(life, today);
-  const xp = domainXp(life, ctx);
-  const totalXp = xp.language + xp.health + xp.money + xp.dogs;
+  const attrs = attrSummaries(life, ctx, stats, quests);
+  const totalXp = attrs.reduce((n, a) => n + a.xp, 0);
   return {
-    life, ctx, today, stats, quests, streak, xp, totalXp,
-    level: overallLevel(totalXp), levelPct: overallProgress(totalXp), score: overallScore(stats),
+    life, ctx, today, stats, quests, attrs, streak: calcStreak(life, today), totalXp,
+    level: overallLevel(totalXp), levelPct: overallProgress(totalXp), score: overallScore(attrs),
   };
 }

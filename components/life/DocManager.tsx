@@ -10,14 +10,6 @@ import { Fonts } from '../../constants/typography';
 
 export interface KindDef { id: DocKind; label: string; icon: string; expiresLabel: string; dateLabel: string }
 
-export const ME_KINDS: KindDef[] = [
-  { id: 'passport',  label: 'Passport',        icon: '🛂', dateLabel: 'ISSUED',  expiresLabel: 'EXPIRES' },
-  { id: 'visa',      label: 'Visa',            icon: '🛃', dateLabel: 'ISSUED',  expiresLabel: 'EXPIRES' },
-  { id: 'licence',   label: 'Driving licence', icon: '🪪', dateLabel: 'ISSUED',  expiresLabel: 'EXPIRES' },
-  { id: 'id',        label: 'ID card',         icon: '🆔', dateLabel: 'ISSUED',  expiresLabel: 'EXPIRES' },
-  { id: 'insurance', label: 'Insurance',       icon: '🛡️', dateLabel: 'STARTS',  expiresLabel: 'ENDS' },
-  { id: 'other',     label: 'Other',           icon: '📄', dateLabel: 'DATE',    expiresLabel: 'EXPIRES' },
-];
 export const DOG_KINDS: KindDef[] = [
   { id: 'vaccine',  label: 'Vaccination',    icon: '💉', dateLabel: 'GIVEN ON',  expiresLabel: 'NEXT DUE' },
   { id: 'medical',  label: 'Vet / medical',  icon: '🩺', dateLabel: 'DATE',      expiresLabel: 'FOLLOW-UP' },
@@ -25,7 +17,7 @@ export const DOG_KINDS: KindDef[] = [
   { id: 'other',    label: 'Other',          icon: '📄', dateLabel: 'DATE',      expiresLabel: 'EXPIRES' },
 ];
 
-function Thumb({ doc, blur, onPress }: { doc: DocItem; blur: boolean; onPress: () => void }) {
+function Thumb({ doc, onPress }: { doc: DocItem; onPress: () => void }) {
   const uri = useStoredImage(docImageKey(doc.id), doc.hasImage);
   return (
     <TouchableOpacity
@@ -39,8 +31,7 @@ function Thumb({ doc, blur, onPress }: { doc: DocItem; blur: boolean; onPress: (
       {uri ? (
         <Image
           source={{ uri }}
-          style={[{ width: 64, height: 64 }, blur && Platform.OS === 'web' ? ({ filter: 'blur(9px)' } as any) : null]}
-          blurRadius={blur && Platform.OS !== 'web' ? 14 : 0}
+          style={{ width: 64, height: 64 }}
           resizeMode="cover"
         />
       ) : <Text style={{ fontSize: 24, opacity: doc.hasImage ? 0.4 : 0.25 }}>{doc.hasImage ? '⏳' : '📷'}</Text>}
@@ -73,8 +64,8 @@ function Viewer({ doc, onClose }: { doc: DocItem | null; onClose: () => void }) 
   );
 }
 
-export default function DocManager({ owner, kinds, sensitive, emptyText }: {
-  owner: string; kinds: KindDef[]; sensitive?: boolean; emptyText: string;
+export default function DocManager({ owner, kinds, emptyText }: {
+  owner: string; kinds: KindDef[]; emptyText: string;
 }) {
   const docs = useLifeStore(st => st.docs).filter(d => d.owner === owner);
   const dogs = useLifeStore(st => st.dogs);
@@ -132,7 +123,7 @@ export default function DocManager({ owner, kinds, sensitive, emptyText }: {
     setBusy(false);
     if (e) return setErr(e);
     // A vaccine with a "next due" date can also set the reminder for you.
-    if (owner !== 'me' && remind && x && (kind === 'vaccine' || kind === 'medical') && dogs.some(g => g.id === owner)) {
+    if (remind && x && (kind === 'vaccine' || kind === 'medical') && dogs.some(g => g.id === owner)) {
       const st = useLifeStore.getState();
       const existing = reminders.find(r => r.dogId === owner && r.title.toLowerCase() === title.trim().toLowerCase());
       if (existing) st.updateReminder(existing.id, { title: existing.title, due: x, everyDays: existing.everyDays });
@@ -162,7 +153,7 @@ export default function DocManager({ owner, kinds, sensitive, emptyText }: {
         return (
           <Card key={d.id} style={{ gap: 8 }}>
             <View style={s.row}>
-              <Thumb doc={d} blur={!!sensitive} onPress={() => setOpen(d)} />
+              <Thumb doc={d} onPress={() => setOpen(d)} />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.title}>{kdef.icon}  {d.title}</Text>
                 {!!d.number && <Text style={s.dim}>No. {d.number}</Text>}
@@ -173,7 +164,7 @@ export default function DocManager({ owner, kinds, sensitive, emptyText }: {
               </View>
             </View>
             <View style={s.btns}>
-              {d.hasImage && <Btn small label={sensitive ? 'REVEAL' : 'VIEW'} accessibilityLabel={`${sensitive ? 'Reveal' : 'View'} ${d.title}`} onPress={() => setOpen(d)} />}
+              {d.hasImage && <Btn small label="VIEW" accessibilityLabel={`View ${d.title}`} onPress={() => setOpen(d)} />}
               <Btn small ghost label="EDIT" accessibilityLabel={`Edit ${d.title}`} onPress={() => startEdit(d)} />
               <Btn small ghost label={confirmDel === d.id ? 'REALLY DELETE?' : 'DELETE'} accessibilityLabel={confirmDel === d.id ? `Confirm delete ${d.title}` : `Delete ${d.title}`}
                 onPress={() => { if (confirmDel === d.id) { useLifeStore.getState().deleteDoc(d.id); setConfirmDel(null); } else setConfirmDel(d.id); }} />
@@ -197,7 +188,7 @@ export default function DocManager({ owner, kinds, sensitive, emptyText }: {
           </View>
           <Field label="NUMBER / BATCH" value={number} onChangeText={setNumber} maxLength={40} placeholder="optional" />
           <Field label="NOTES" value={notes} onChangeText={setNotes} maxLength={300} placeholder="optional" />
-          {owner !== 'me' && (kind === 'vaccine' || kind === 'medical') && (
+          {(kind === 'vaccine' || kind === 'medical') && (
             <Chip label={remind ? '✓ Remind me when it is due' : 'Don’t set a reminder'} active={remind} onPress={() => setRemind(r => !r)} />
           )}
           <View style={s.picRow}>

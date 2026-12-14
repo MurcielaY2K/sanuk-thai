@@ -28,6 +28,8 @@ export const StorageKeys = {
   // lifeStore — the personal dashboard (health, money, dogs, targets). Stays
   // on this device only; never part of any cloud sync. The portrait is kept
   // under its own key so logging a glass of water doesn't rewrite a photo.
+  // uiStore — which dropdowns are open. A per-device convenience.
+  lifeUi:         '@life_ui_v1',
   life:           '@life_v1',
   lifePortrait:   '@life_portrait_v1',
 } as const;

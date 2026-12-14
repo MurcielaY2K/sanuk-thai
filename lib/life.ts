@@ -2,15 +2,62 @@
 // scores, daily quests, streaks and levels. No storage and no React in here,
 // so it can be unit-tested on its own (scripts/test-life.mjs).
 
-export type Domain = 'language' | 'health' | 'money' | 'dogs';
-export const DOMAINS: Domain[] = ['language', 'health', 'money', 'dogs'];
+// ── Attributes: the seven RPG-style stats on the home screen ────────────────
+export type AttrId = 'intelligence' | 'charisma' | 'strength' | 'finance' | 'animal' | 'creativity' | 'business';
 
-export const DOMAIN_META: Record<Domain, { label: string; emoji: string; color: string; dark: string }> = {
-  language: { label: 'Thai',   emoji: '🪷', color: '#8f7be8', dark: '#6f57d4' },
-  health:   { label: 'Health', emoji: '💪', color: '#3f9d58', dark: '#2c7a41' },
-  money:    { label: 'Money',  emoji: '💰', color: '#dfa300', dark: '#b88600' },
-  dogs:     { label: 'Dogs',   emoji: '🐕', color: '#3f8fd4', dark: '#2a6faa' },
-};
+export interface AttrDef { id: AttrId; label: string; short: string; emoji: string; color: string; dark: string; blurb: string }
+
+export const ATTRS: AttrDef[] = [
+  { id: 'intelligence', label: 'Intelligence', short: 'INT', emoji: '🧠', color: '#8f7be8', dark: '#6f57d4', blurb: 'Learning, languages and knowledge' },
+  { id: 'charisma',     label: 'Charisma',     short: 'CHA', emoji: '✨', color: '#e2557c', dark: '#c23a60', blurb: 'People, presence and relationships' },
+  { id: 'strength',     label: 'Strength',     short: 'STR', emoji: '💪', color: '#3f9d58', dark: '#2c7a41', blurb: 'Body, sleep, training and recovery' },
+  { id: 'finance',      label: 'Finance',      short: 'FIN', emoji: '💰', color: '#dfa300', dark: '#b88600', blurb: 'Money in, money out, money saved' },
+  { id: 'animal',       label: 'Animal',       short: 'ANI', emoji: '🐕', color: '#3f8fd4', dark: '#2a6faa', blurb: 'Your dogs and their care' },
+  { id: 'creativity',   label: 'Creativity',   short: 'CRE', emoji: '🎨', color: '#1fa6a0', dark: '#157a76', blurb: 'Making things and having ideas' },
+  { id: 'business',     label: 'Business',     short: 'BUS', emoji: '💼', color: '#6b7a99', dark: '#475577', blurb: 'Work, projects and growth' },
+];
+export const ATTR_IDS: AttrId[] = ATTRS.map(a => a.id);
+export const ATTR_BY_ID = Object.fromEntries(ATTRS.map(a => [a.id, a])) as Record<AttrId, AttrDef>;
+export const isAttrId = (v: unknown): v is AttrId => typeof v === 'string' && (ATTR_IDS as string[]).includes(v);
+
+// ── Modules: the sections inside an attribute (movable, renamable, hideable) ─
+export type BuiltinModule = 'thai' | 'sleep' | 'move' | 'alcohol' | 'weight' | 'mood' | 'spending' | 'savings' | 'dogs';
+export const BUILTIN_MODULES: { id: BuiltinModule; title: string; emoji: string; attr: AttrId }[] = [
+  { id: 'thai',     title: 'Thai study', emoji: '🪷', attr: 'intelligence' },
+  { id: 'sleep',    title: 'Sleep',      emoji: '😴', attr: 'strength' },
+  { id: 'move',     title: 'Activity',   emoji: '🏃', attr: 'strength' },
+  { id: 'alcohol',  title: 'Alcohol',    emoji: '🍺', attr: 'strength' },
+  { id: 'weight',   title: 'Weight',     emoji: '⚖️', attr: 'strength' },
+  { id: 'mood',     title: 'Mood',       emoji: '🙂', attr: 'strength' },
+  { id: 'spending', title: 'Spending',   emoji: '💸', attr: 'finance' },
+  { id: 'savings',  title: 'Savings',    emoji: '🎯', attr: 'finance' },
+  { id: 'dogs',     title: 'Dogs',       emoji: '🐕', attr: 'animal' },
+];
+export const isBuiltin = (id: string): id is BuiltinModule => BUILTIN_MODULES.some(m => m.id === id);
+
+export interface ModuleCfg { attr?: AttrId; order?: number; title?: string; hidden?: boolean }
+
+// A tracker you define yourself: any number you want to move over time.
+export interface Tracker {
+  id: string;
+  name: string;
+  emoji: string;
+  unit: string;
+  target: number;
+  period: 'day' | 'week';
+  direction: 'atLeast' | 'atMost';
+  log: Record<string, number>;       // day → amount
+  createdDay: string;
+}
+
+// A daily task: repeats every day, ticked off per day.
+export interface Task {
+  id: string;
+  attr: AttrId;
+  title: string;
+  createdDay: string;
+  done: string[];                    // days it was ticked off
+}
 
 // ── Data ────────────────────────────────────────────────────────────────────
 export interface Targets {
@@ -78,11 +125,9 @@ export interface Dog {
   hasPhoto: boolean;           // the picture itself lives in the image store
 }
 
-// Pictures and papers: the file itself is kept in the image store (id → data
-// URL); this is the searchable record. owner is 'me' or a dog's id.
-export type DocKind =
-  | 'passport' | 'visa' | 'licence' | 'id' | 'insurance'
-  | 'vaccine' | 'medical' | 'pedigree' | 'other';
+// A dog's records (vaccines, vet papers…): the picture itself lives in the
+// image store (id → data URL); this is the searchable record. owner = dog id.
+export type DocKind = 'vaccine' | 'medical' | 'pedigree' | 'other';
 export interface DocItem {
   id: string;
   owner: string;
@@ -136,8 +181,11 @@ export interface LifeState {
   dogLogs: DogLog[];
   reminders: Reminder[];
   docs: DocItem[];
+  layout: Record<string, ModuleCfg>;       // where each module lives and what it is called
+  trackers: Tracker[];
+  tasks: Task[];
   thaiXp: Record<string, number>;          // Thai XP earned per day
-  xp: Record<Exclude<Domain, 'language'>, number>;   // language XP is the Thai lesson XP itself
+  xp: Record<string, number>;              // XP per module (Thai study's XP is the lesson XP itself) and 'task:<attr>'
   awarded: Record<string, true>;           // one-time XP awards already given
 }
 
@@ -154,8 +202,11 @@ export function emptyState(today: string = dayKey()): LifeState {
     dogLogs: [],
     reminders: [],
     docs: [],
+    layout: {},
+    trackers: [],
+    tasks: [],
     thaiXp: {},
-    xp: { health: 0, money: 0, dogs: 0 },
+    xp: {},
     awarded: {},
   };
 }
@@ -209,11 +260,11 @@ export interface Ctx {
   thaiXpTotal: number;         // lifetime Thai lesson XP
 }
 
-export type StatId = 'lessons' | 'words' | 'sleep' | 'move' | 'alcohol' | 'budget' | 'savings' | 'walks' | 'care';
+export type StatId = string;
 
 export interface Stat {
   id: StatId;
-  domain: Domain;
+  module: string;              // the module (section) this stat belongs to
   label: string;
   score: number | null;
   value: string;               // short text under the label
@@ -228,8 +279,8 @@ const round = (n: number) => Math.round(n);
 // logged count as 0 (that is the point); TODAY only counts once you've logged
 // something, so a morning check doesn't punish you for the day not being over.
 // Days before you started tracking are never counted.
-function windowAvg(s: LifeState, today: string, ratio: (day: string) => number | null): number | null {
-  const startDay = addDays(today, -6) > s.createdDay ? addDays(today, -6) : s.createdDay;
+function windowAvg(s: LifeState, today: string, ratio: (day: string) => number | null, since: string = s.createdDay): number | null {
+  const startDay = addDays(today, -6) > since ? addDays(today, -6) : since;
   let sum = 0, n = 0;
   for (const d of eachDay(startDay, today)) {
     const r = ratio(d);
@@ -299,7 +350,7 @@ export function computeStats(s: LifeState, ctx: Ctx): Stat[] {
   });
 }
 
-function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
+export function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   const { today } = ctx;
   const t = s.targets;
   const out: Stat[] = [];
@@ -308,7 +359,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   const lessons = windowAvg(s, today, d =>
     s.thaiXp[d] === undefined ? null : clamp01(s.thaiXp[d] / Math.max(1, t.thaiXpPerDay)));
   out.push({
-    id: 'lessons', domain: 'language', label: 'LESSONS',
+    id: 'lessons', module: 'thai', label: 'LESSONS',
     score: lessons === null ? null : round(lessons * 100),
     value: `${s.thaiXp[today] ?? 0}/${t.thaiXpPerDay} xp`,
     hint: `Earn ${t.thaiXpPerDay} Thai XP a day`,
@@ -317,7 +368,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
 
   // Vocabulary mastery
   out.push({
-    id: 'words', domain: 'language', label: 'WORDS',
+    id: 'words', module: 'thai', label: 'WORDS',
     score: t.wordGoal > 0 ? round(clamp01(ctx.masteredWords / t.wordGoal) * 100) : null,
     value: `${ctx.masteredWords}/${t.wordGoal}`,
     hint: 'Master words with flashcard practice',
@@ -330,7 +381,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
     s.health[d]?.sleepH === undefined ? null : clamp01(s.health[d].sleepH! / Math.max(1, t.sleepHours)));
   const lastSleep = s.health[today]?.sleepH;
   out.push({
-    id: 'sleep', domain: 'health', label: 'SLEEP',
+    id: 'sleep', module: 'sleep', label: 'SLEEP',
     score: sleep === null ? null : round(sleep * 100),
     value: lastSleep !== undefined ? `${lastSleep}h` : `goal ${t.sleepHours}h`,
     hint: `Sleep ${t.sleepHours}h a night`,
@@ -342,7 +393,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   const weekMin = eachDay(addDays(today, -6), today).reduce((n, d) => n + (s.health[d]?.workoutMin ?? 0), 0);
   const moveTarget = Math.max(1, t.workoutMinPerWeek * tracked / 7);
   out.push({
-    id: 'move', domain: 'health', label: 'MOVE',
+    id: 'move', module: 'move', label: 'MOVE',
     score: anyHealth ? round(clamp01(weekMin / moveTarget) * 100) : null,
     value: `${weekMin}/${t.workoutMinPerWeek}m`,
     hint: `${t.workoutMinPerWeek} active minutes a week`,
@@ -354,7 +405,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   const drinks7 = days7.reduce((n, d) => n + (s.health[d]?.alcohol ?? 0), 0);
   const heavy = days7.filter(d => (s.health[d]?.alcohol ?? 0) >= HEAVY_DAY_DRINKS).length;
   out.push({
-    id: 'alcohol', domain: 'health', label: 'ALCOHOL',
+    id: 'alcohol', module: 'alcohol', label: 'ALCOHOL',
     score: anyHealth ? alcoholScore(drinks7, t.alcoholMaxWeek, heavy) : null,
     value: `${fmt1(drinks7)}/${t.alcoholMaxWeek} wk`,
     hint: `Stay under ${t.alcoholMaxWeek} standard drinks a week, none in one sitting above ${HEAVY_DAY_DRINKS - 1}`,
@@ -364,7 +415,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   // Budget
   const spent = spentOn(s, monthOf(today));
   out.push({
-    id: 'budget', domain: 'money', label: 'BUDGET',
+    id: 'budget', module: 'spending', label: 'BUDGET',
     score: t.monthlyBudget ? budgetScore(spent, t.monthlyBudget, today) : null,
     value: t.monthlyBudget ? `${fmtShort(spent)}/${fmtShort(t.monthlyBudget)}` : 'set budget',
     hint: 'Stay under your monthly pace',
@@ -374,7 +425,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   // Savings
   const saved = savedTotal(s);
   out.push({
-    id: 'savings', domain: 'money', label: 'SAVINGS',
+    id: 'savings', module: 'savings', label: 'SAVINGS',
     score: t.savingsGoal ? round(clamp01(saved / t.savingsGoal) * 100) : null,
     value: t.savingsGoal ? `${fmtShort(saved)}/${fmtShort(t.savingsGoal)}` : 'set goal',
     hint: 'Move money into savings',
@@ -391,7 +442,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
     : null;
   const walksToday = s.dogs.reduce((n, g) => n + dogWalks(s, g.id, today), 0);
   out.push({
-    id: 'walks', domain: 'dogs', label: 'WALKS',
+    id: 'walks', module: 'dogs', label: 'WALKS',
     score: walkAvg === null ? null : round(walkAvg * 100),
     value: hasDogs ? `${walksToday}/${t.dogWalksPerDay * s.dogs.length} today` : 'add a dog',
     hint: `${t.dogWalksPerDay} walks per dog per day`,
@@ -402,7 +453,7 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   const total = s.reminders.length;
   const overdue = s.reminders.filter(r => r.due < today).length;
   out.push({
-    id: 'care', domain: 'dogs', label: 'CARE',
+    id: 'care', module: 'dogs', label: 'CARE',
     score: total ? round(((total - overdue) / total) * 100) : null,
     value: total ? (overdue ? `${overdue} overdue` : 'on track') : 'add reminder',
     hint: 'Keep vet, meds and vaccines on time',
@@ -412,16 +463,111 @@ function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
   return out;
 }
 
-// ── Daily quests ────────────────────────────────────────────────────────────
-export type TabTarget = 'thai' | 'health' | 'money' | 'dogs';
+// ── Where modules live ──────────────────────────────────────────────────────
+export interface ModuleView {
+  id: string;
+  kind: BuiltinModule | 'tracker';
+  defaultTitle: string;
+  title: string;
+  emoji: string;
+  attr: AttrId;
+  order: number;
+  hidden: boolean;
+}
 
+export function allModules(s: LifeState): ModuleView[] {
+  const out: ModuleView[] = BUILTIN_MODULES.map((m, i) => {
+    const c = s.layout[m.id] ?? {};
+    return {
+      id: m.id, kind: m.id, defaultTitle: m.title, title: c.title?.trim() || m.title, emoji: m.emoji,
+      attr: isAttrId(c.attr) ? c.attr : m.attr, order: typeof c.order === 'number' ? c.order : i * 10, hidden: !!c.hidden,
+    };
+  });
+  s.trackers.forEach((t, i) => {
+    const c = s.layout[t.id] ?? {};
+    out.push({
+      id: t.id, kind: 'tracker', defaultTitle: t.name, title: c.title?.trim() || t.name, emoji: t.emoji,
+      attr: isAttrId(c.attr) ? c.attr : 'creativity', order: typeof c.order === 'number' ? c.order : 1000 + i * 10, hidden: !!c.hidden,
+    });
+  });
+  return out;
+}
+
+export function modulesIn(s: LifeState, attr: AttrId, includeHidden = false): ModuleView[] {
+  return allModules(s).filter(m => m.attr === attr && (includeHidden || !m.hidden)).sort((a, b) => a.order - b.order);
+}
+
+export function moduleAttr(s: LifeState, id: string): AttrId {
+  return allModules(s).find(m => m.id === id)?.attr ?? 'strength';
+}
+const moduleVisible = (s: LifeState, id: string) => !s.layout[id]?.hidden;
+
+// Moving appends to the end of the new attribute.
+export function moveToAttr(s: LifeState, id: string, attr: AttrId): Record<string, ModuleCfg> {
+  const last = Math.max(-10, ...modulesIn(s, attr, true).filter(m => m.id !== id).map(m => m.order));
+  return { ...s.layout, [id]: { ...s.layout[id], attr, order: last + 10 } };
+}
+
+// Swap with the neighbour above (-1) or below (+1) and renumber the attribute.
+export function reorderModule(s: LifeState, id: string, dir: -1 | 1): Record<string, ModuleCfg> {
+  const m = allModules(s).find(x => x.id === id);
+  if (!m) return s.layout;
+  const list = modulesIn(s, m.attr, true);
+  const i = list.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return s.layout;
+  [list[i], list[j]] = [list[j], list[i]];
+  const next = { ...s.layout };
+  list.forEach((x, k) => { next[x.id] = { ...next[x.id], attr: m.attr, order: k * 10 }; });
+  return next;
+}
+
+// ── Trackers you define yourself ────────────────────────────────────────────
+export function trackerStatAt(s: LifeState, tr: Tracker, today: string): Stat {
+  const logged = Object.keys(tr.log).length > 0;
+  const cmp = tr.direction === 'atLeast' ? 'At least' : 'No more than';
+  const hint = `${cmp} ${fmt1(tr.target)} ${tr.unit} ${tr.period === 'week' ? 'a week' : 'a day'}`.replace(/\s+/g, ' ');
+  const base = { id: `t:${tr.id}`, module: tr.id, label: tr.name.toUpperCase().slice(0, 14), hint, trend: null as number | null };
+  const target = Math.max(0.0001, tr.target);
+  if (tr.createdDay > today) return { ...base, score: null, value: '–' };
+
+  if (tr.period === 'week') {
+    const sum = eachDay(addDays(today, -6), today).reduce((n, d) => n + (tr.log[d] ?? 0), 0);
+    const tracked = Math.max(1, Math.min(7, daysBetween(tr.createdDay, today) + 1));
+    const allow = target * tracked / 7;
+    const score = !logged ? null
+      : tr.direction === 'atLeast' ? round(clamp01(sum / allow) * 100)
+      : sum <= allow ? 100 : round(clamp01(1 - (sum - allow) / allow) * 100);
+    return { ...base, score, value: `${fmt1(sum)}/${fmt1(tr.target)} ${tr.unit}`.trim() };
+  }
+  const avg = windowAvg(s, today, d => {
+    const v = tr.log[d];
+    if (tr.direction === 'atLeast') return v === undefined ? null : clamp01(v / target);
+    return v === undefined ? 1 : v <= tr.target ? 1 : clamp01(1 - (v - tr.target) / target);
+  }, tr.createdDay);
+  return { ...base, score: !logged || avg === null ? null : round(avg * 100), value: `${fmt1(tr.log[today] ?? 0)}/${fmt1(tr.target)} ${tr.unit}`.trim() };
+}
+
+// Every stat: the built-in ones plus one per tracker, each with its week-on-week trend.
+export function allStats(s: LifeState, ctx: Ctx): Stat[] {
+  const out = computeStats(s, ctx);
+  const weekAgo = addDays(ctx.today, -7);
+  for (const tr of s.trackers) {
+    const now = trackerStatAt(s, tr, ctx.today);
+    const before = weekAgo >= tr.createdDay ? trackerStatAt(s, tr, weekAgo) : null;
+    out.push(now.score !== null && before?.score != null ? { ...now, trend: now.score - before.score } : now);
+  }
+  return out;
+}
+
+// ── Daily tasks & quests ────────────────────────────────────────────────────
 export interface Quest {
   id: string;
-  domain: Domain;
+  attr: AttrId;
+  module: string | null;         // where tapping it should lead (null for your own tasks)
   title: string;
   progress: string;
   done: boolean;
-  go: TabTarget;
+  taskId?: string;               // set for your own daily tasks (tick-able)
 }
 
 export const dailyMoveTarget = (t: Targets) => Math.max(5, Math.round(t.workoutMinPerWeek / 5 / 5) * 5);
@@ -429,27 +575,40 @@ export const dailyMoveTarget = (t: Targets) => Math.max(5, Math.round(t.workoutM
 export function questsForDay(s: LifeState, day: string): Quest[] {
   const t = s.targets;
   const h = s.health[day] ?? {};
+  const mods = new Map(allModules(s).map(m => [m.id, m]));
   const q: Quest[] = [];
+  const add = (module: string, rest: Omit<Quest, 'attr' | 'module'>) => {
+    const m = mods.get(module);
+    if (m && !m.hidden) q.push({ ...rest, attr: m.attr, module });
+  };
 
   const xp = s.thaiXp[day] ?? 0;
-  q.push({ id: 'thai', domain: 'language', title: `Earn ${t.thaiXpPerDay} Thai XP`, progress: `${xp}/${t.thaiXpPerDay}`, done: xp >= t.thaiXpPerDay, go: 'thai' });
-
-  q.push({ id: 'sleep', domain: 'health', title: 'Log last night’s sleep', progress: h.sleepH !== undefined ? `${h.sleepH}h` : '–', done: h.sleepH !== undefined, go: 'health' });
+  add('thai', { id: 'thai', title: `Earn ${t.thaiXpPerDay} Thai XP`, progress: `${xp}/${t.thaiXpPerDay}`, done: xp >= t.thaiXpPerDay });
+  add('sleep', { id: 'sleep', title: 'Log last night’s sleep', progress: h.sleepH !== undefined ? `${h.sleepH}h` : '–', done: h.sleepH !== undefined });
   const mv = dailyMoveTarget(t);
-  q.push({ id: 'move', domain: 'health', title: `Move ${mv} minutes`, progress: `${h.workoutMin ?? 0}/${mv}`, done: (h.workoutMin ?? 0) >= mv, go: 'health' });
-
+  add('move', { id: 'move', title: `Move ${mv} minutes`, progress: `${h.workoutMin ?? 0}/${mv}`, done: (h.workoutMin ?? 0) >= mv });
   const logged = s.money.some(e => e.day === day) || !!s.noSpend[day];
-  q.push({ id: 'money', domain: 'money', title: 'Log spending (or mark a no-spend day)', progress: logged ? '✓' : '–', done: logged, go: 'money' });
+  add('spending', { id: 'money', title: 'Log spending (or mark a no-spend day)', progress: logged ? '✓' : '–', done: logged });
 
   if (s.dogs.length) {
     const walks = s.dogs.reduce((n, g) => n + dogWalks(s, g.id, day), 0);
-    const wNeed = t.dogWalksPerDay * s.dogs.length;
-    q.push({ id: 'walks', domain: 'dogs', title: s.dogs.length > 1 ? 'Walk the dogs' : `Walk ${s.dogs[0].name}`, progress: `${walks}/${wNeed}`,
-      done: s.dogs.every(g => dogWalks(s, g.id, day) >= t.dogWalksPerDay), go: 'dogs' });
+    add('dogs', { id: 'walks', title: s.dogs.length > 1 ? 'Walk the dogs' : `Walk ${s.dogs[0].name}`, progress: `${walks}/${t.dogWalksPerDay * s.dogs.length}`,
+      done: s.dogs.every(g => dogWalks(s, g.id, day) >= t.dogWalksPerDay) });
     const meals = s.dogs.reduce((n, g) => n + dogMeals(s, g.id, day), 0);
-    const mNeed = t.dogMealsPerDay * s.dogs.length;
-    q.push({ id: 'meals', domain: 'dogs', title: 'Feed the dogs', progress: `${meals}/${mNeed}`,
-      done: s.dogs.every(g => dogMeals(s, g.id, day) >= t.dogMealsPerDay), go: 'dogs' });
+    add('dogs', { id: 'meals', title: 'Feed the dogs', progress: `${meals}/${t.dogMealsPerDay * s.dogs.length}`,
+      done: s.dogs.every(g => dogMeals(s, g.id, day) >= t.dogMealsPerDay) });
+  }
+  // A tracker with a daily "at least" target is a quest too.
+  for (const tr of s.trackers) {
+    if (tr.period !== 'day' || tr.direction !== 'atLeast' || tr.createdDay > day) continue;
+    const v = tr.log[day] ?? 0;
+    add(tr.id, { id: `t:${tr.id}`, title: `${tr.name}: ${fmt1(tr.target)} ${tr.unit}`.trim(), progress: `${fmt1(v)}/${fmt1(tr.target)}`, done: v >= tr.target });
+  }
+  // Your own daily tasks.
+  for (const k of s.tasks) {
+    if (k.createdDay > day) continue;
+    const isDone = k.done.includes(day);
+    q.push({ id: `task:${k.id}`, attr: k.attr, module: null, title: k.title, progress: isDone ? '✓' : '–', done: isDone, taskId: k.id });
   }
   return q;
 }
@@ -467,21 +626,78 @@ export function streak(s: LifeState, today: string): number {
   return n;
 }
 
+// How consistently you ticked your own tasks in an attribute over the 7 days to `asOf`.
+export function tasksScoreAt(s: LifeState, attr: AttrId, asOf: string): number | null {
+  const mine = s.tasks.filter(k => k.attr === attr);
+  if (!mine.length) return null;
+  const start = addDays(asOf, -6) > s.createdDay ? addDays(asOf, -6) : s.createdDay;
+  let sum = 0, n = 0;
+  for (const d of eachDay(start, asOf)) {
+    const exist = mine.filter(k => k.createdDay <= d);
+    if (!exist.length) continue;
+    const done = exist.filter(k => k.done.includes(d)).length;
+    if (d === asOf && done === 0) continue;          // today only counts once you've started
+    sum += done / exist.length; n++;
+  }
+  return n ? round((sum / n) * 100) : null;
+}
+
 // ── Levels ──────────────────────────────────────────────────────────────────
 export const XP_PER_LEVEL = 100;
 export const levelOf = (xp: number) => Math.floor(Math.max(0, xp) / XP_PER_LEVEL) + 1;
 export const levelProgress = (xp: number) => (Math.max(0, xp) % XP_PER_LEVEL) / XP_PER_LEVEL;
 
-export function domainXp(s: LifeState, ctx: Ctx): Record<Domain, number> {
-  return { language: ctx.thaiXpTotal, health: s.xp.health, money: s.xp.money, dogs: s.xp.dogs };
-}
-
-// Overall level grows slower than any single domain: 400 XP per level.
+// Overall level grows slower than any single attribute: 400 XP per level.
 export const overallLevel = (total: number) => Math.floor(Math.max(0, total) / 400) + 1;
 export const overallProgress = (total: number) => (Math.max(0, total) % 400) / 400;
 
-export function overallScore(stats: Stat[]): number | null {
-  const scored = stats.filter(x => x.score !== null);
+// ── The seven attributes, scored ────────────────────────────────────────────
+export interface AttrSummary {
+  attr: AttrDef;
+  modules: ModuleView[];          // visible ones, in order
+  stats: Stat[];                  // scored stats of those modules
+  score: number | null;           // average of its stats and its task consistency
+  trend: number | null;           // vs the 7 days before (average of the available trends)
+  tasks: { done: number; total: number };   // today's quests in this attribute
+  xp: number;
+  level: number;
+  levelPct: number;
+}
+
+export const moduleXp = (s: LifeState, ctx: Ctx, id: string) => (id === 'thai' ? ctx.thaiXpTotal : s.xp[id] ?? 0);
+
+export function attrSummaries(s: LifeState, ctx: Ctx, stats?: Stat[], quests?: Quest[]): AttrSummary[] {
+  const all = stats ?? allStats(s, ctx);
+  const qs = quests ?? questsForDay(s, ctx.today);
+  const mods = allModules(s);
+  const weekAgo = addDays(ctx.today, -7);
+  return ATTRS.map(attr => {
+    const inAttr = mods.filter(m => m.attr === attr.id).sort((a, b) => a.order - b.order);
+    const visible = inAttr.filter(m => !m.hidden);
+    const ids = new Set(visible.map(m => m.id));
+    const mine = all.filter(x => ids.has(x.module));
+    const scores = mine.map(x => x.score).filter((v): v is number => v !== null);
+    const ts = tasksScoreAt(s, attr.id, ctx.today);
+    if (ts !== null) scores.push(ts);
+    const trends = mine.map(x => x.trend).filter((v): v is number => v !== null);
+    if (ts !== null && weekAgo >= s.createdDay) {
+      const before = tasksScoreAt(s, attr.id, weekAgo);
+      if (before !== null) trends.push(ts - before);
+    }
+    const xp = inAttr.reduce((n, m) => n + moduleXp(s, ctx, m.id), 0) + (s.xp[`task:${attr.id}`] ?? 0);
+    const mineQ = qs.filter(x => x.attr === attr.id);
+    return {
+      attr, modules: visible, stats: mine,
+      score: scores.length ? round(scores.reduce((n, v) => n + v, 0) / scores.length) : null,
+      trend: trends.length ? round(trends.reduce((n, v) => n + v, 0) / trends.length) : null,
+      tasks: { done: mineQ.filter(x => x.done).length, total: mineQ.length },
+      xp, level: levelOf(xp), levelPct: levelProgress(xp),
+    };
+  });
+}
+
+export function overallScore(attrs: AttrSummary[]): number | null {
+  const scored = attrs.filter(x => x.score !== null);
   if (!scored.length) return null;
   return round(scored.reduce((n, x) => n + x.score!, 0) / scored.length);
 }
@@ -503,15 +719,14 @@ export function dueLabel(due: string, today: string): string {
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-// ── Documents ───────────────────────────────────────────────────────────────
+// ── Dog records ─────────────────────────────────────────────────────────────
 export type DocStatus = { level: 'none' | 'ok' | 'soon' | 'expired'; days: number | null };
 
-// How close a document's expiry is. Passports and visas get 180 days' notice
-// (many countries want 6 months' validity), other papers 60, dog vaccines 30.
+// How close a record's due date is: vaccines and vet follow-ups get 30 days' notice, other papers 60.
 export function docStatus(d: Pick<DocItem, 'kind' | 'expires'>, today: string): DocStatus {
   if (!d.expires || !isValidDay(d.expires)) return { level: 'none', days: null };
   const days = daysBetween(today, d.expires);
-  const window = d.kind === 'passport' || d.kind === 'visa' ? 180 : d.kind === 'vaccine' || d.kind === 'medical' ? 30 : 60;
+  const window = d.kind === 'vaccine' || d.kind === 'medical' ? 30 : 60;
   return { level: days < 0 ? 'expired' : days <= window ? 'soon' : 'ok', days };
 }
 
@@ -520,13 +735,13 @@ export function docNotices(s: LifeState, today: string): { id: string; text: str
   for (const d of s.docs) {
     const st = docStatus(d, today);
     if (st.level !== 'soon' && st.level !== 'expired') continue;
-    const who = d.owner === 'me' ? '' : ` (${s.dogs.find(g => g.id === d.owner)?.name ?? 'dog'})`;
-    const verb = d.owner !== 'me' && (d.kind === 'vaccine' || d.kind === 'medical') ? 'due' : 'expires';
+    const dog = s.dogs.find(g => g.id === d.owner);
+    if (!dog) continue;
     out.push({
       id: d.id, owner: d.owner, level: st.level,
       text: st.level === 'expired'
-        ? `${d.title}${who} ${verb === 'due' ? 'was due' : 'expired'} ${-st.days!} day${st.days === -1 ? '' : 's'} ago`
-        : `${d.title}${who} ${verb} ${st.days === 0 ? 'today' : `in ${st.days} day${st.days === 1 ? '' : 's'}`}`,
+        ? `${d.title} (${dog.name}) was due ${-st.days!} day${st.days === -1 ? '' : 's'} ago`
+        : `${d.title} (${dog.name}) due ${st.days === 0 ? 'today' : `in ${st.days} day${st.days === 1 ? '' : 's'}`}`,
     });
   }
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'expired' ? -1 : 1));

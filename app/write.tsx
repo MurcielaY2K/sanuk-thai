@@ -74,7 +74,7 @@ export default function WriteScreen() {
     <SafeAreaView style={styles.safe}>
       {/* Top bar */}
       <View style={styles.topBar}>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" style={styles.close} onPress={() => router.replace('/')}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" style={styles.close} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
           <Text style={styles.closeText}>✕</Text>
         </TouchableOpacity>
         <Text style={styles.counter}>{index + 1} / {chars.length}</Text>

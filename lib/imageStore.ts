@@ -66,6 +66,15 @@ export async function deleteImage(key: string): Promise<void> {
   } catch { /* already gone */ }
 }
 
+export async function imageKeys(): Promise<string[]> {
+  const db = await openDb();
+  try {
+    if (db) return ((await tx(db, 'readonly', s => s.getAllKeys())) as IDBValidKey[]).map(String);
+    const prefix = Platform.OS === 'web' ? FALLBACK_PREFIX : NATIVE_PREFIX;
+    return (await AsyncStorage.getAllKeys()).filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length));
+  } catch { return []; }
+}
+
 export async function allImages(): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   const db = await openDb();

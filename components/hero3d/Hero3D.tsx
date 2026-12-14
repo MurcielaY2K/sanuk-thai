@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import StatusRing from '../StatusRing';
-import { HeroScene, HeroData, webglAvailable } from './HeroScene';
-import { DOMAIN_META, Quest, Stat } from '../../lib/life';
+import { HeroScene, HeroData, HeroStat, webglAvailable } from './HeroScene';
 
 interface Props {
   width: number;
   height: number;
-  stats: Stat[];
-  quests: Quest[];
+  nodes: HeroStat[];
+  quests: { done: boolean; color: string }[];
   portrait: string | null;
   level: number;
   levelPct: number;
@@ -33,10 +32,10 @@ export default function Hero3D(p: Props) {
       <StatusRing
         width={Math.min(p.width, 420)}
         portrait={p.portrait}
-        stats={p.stats}
+        nodes={p.nodes}
         score={p.score}
         onPortrait={p.onPortrait}
-        onNode={(st) => (st.id === p.selectedId ? p.onOpen(st.id) : p.onSelect(st.id))}
+        onNode={(id) => (id === p.selectedId ? p.onOpen(id) : p.onSelect(id))}
       />
     );
   }
@@ -51,16 +50,12 @@ function Scene3D({ onFail, ...p }: Props & { onFail: () => void }) {
   cbRef.current = p;
 
   const data: HeroData = useMemo(() => ({
-    stats: p.stats.map(s => ({
-      id: s.id, label: s.label, value: s.value, hint: s.hint, score: s.score,
-      color: DOMAIN_META[s.domain].color, dark: DOMAIN_META[s.domain].dark,
-      aria: `${s.label}: ${s.value}. ${s.score !== null ? `Score ${s.score} out of 100` : 'Not enough data yet'}. ${s.hint}`,
-    })),
+    stats: p.nodes,
     portrait: p.portrait,
-    quests: p.quests.map(q => ({ done: q.done, color: DOMAIN_META[q.domain].color })),
+    quests: p.quests,
     level: p.level, levelPct: p.levelPct, score: p.score, selectedId: p.selectedId,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [JSON.stringify([p.stats, p.quests, p.portrait ? p.portrait.length + p.portrait.slice(-24) : null, p.level, p.levelPct, p.score, p.selectedId])]);
+  }), [JSON.stringify([p.nodes, p.quests, p.portrait ? p.portrait.length + p.portrait.slice(-24) : null, p.level, p.levelPct, p.score, p.selectedId])]);
 
   useEffect(() => {
     const el = hostRef.current as unknown as HTMLElement | null;

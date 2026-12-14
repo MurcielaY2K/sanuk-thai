@@ -7,11 +7,11 @@ import { useLife } from '../lib/useLife';
 import { useLifeStore, dogImageKey } from '../store/lifeStore';
 import { useStoredImage } from '../lib/useImage';
 import { pickDogPhoto } from '../lib/photo';
-import { DOMAIN_META, DOG_LOG_META, daysBetween, dueLabel, isValidDay, fmt1 } from '../lib/life';
+import { ATTR_BY_ID, daysBetween, dueLabel, isValidDay, fmt1 } from '../lib/life';
 import { Colors } from '../constants/colors';
 import { Fonts } from '../constants/typography';
 
-const M = DOMAIN_META.dogs;
+const M = ATTR_BY_ID.animal;
 const EMOJIS = ['🐕', '🐶', '🦮', '🐩', '🐕‍🦺', '🐺'];
 
 function ageText(birthday: string | null, today: string): string {

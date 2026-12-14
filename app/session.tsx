@@ -124,7 +124,7 @@ export default function SessionScreen() {
           {wrong > 0 && (
             <Text style={styles.doneHint}>Missed words will come back sooner.</Text>
           )}
-          <TouchableOpacity accessibilityRole="button" style={styles.doneBtn} onPress={() => router.replace('/')}>
+          <TouchableOpacity accessibilityRole="button" style={styles.doneBtn} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
             <Text style={styles.doneBtnText}>Done  →</Text>
           </TouchableOpacity>
         </View>
@@ -138,7 +138,7 @@ export default function SessionScreen() {
     <SafeAreaView style={styles.safe}>
       {/* Top bar with progress and close */}
       <View style={styles.topBar}>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close session" style={styles.closeBtn} onPress={() => router.replace('/')} activeOpacity={0.7}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close session" style={styles.closeBtn} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} activeOpacity={0.7}>
           <Text style={styles.closeBtnText}>✕</Text>
         </TouchableOpacity>
         <View style={styles.progressBar}>

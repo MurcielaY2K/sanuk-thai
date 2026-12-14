@@ -3,9 +3,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../constants/storageKeys';
 import {
   LifeState, emptyState, DEFAULT_TARGETS, Targets, HealthDay, MoneyEntry, MoneyKind,
-  Dog, DogLog, DogLogKind, Reminder, DocItem, DocKind, Domain, dayKey, isValidDay, nextDue, uid, daysBetween,
+  Dog, DogLog, DogLogKind, Reminder, DocItem, DocKind, AttrId, Tracker, Task, ModuleCfg, isAttrId, isBuiltin,
+  moveToAttr, reorderModule, dayKey, isValidDay, nextDue, uid, daysBetween,
 } from '../lib/life';
-import { putImage, deleteImage, getImage } from '../lib/imageStore';
+import { putImage, deleteImage, imageKeys } from '../lib/imageStore';
 
 export const docImageKey = (id: string) => `doc:${id}`;
 export const dogImageKey = (id: string) => `dog:${id}`;
@@ -16,7 +17,6 @@ export type DocFields = Omit<DocItem, 'id' | 'hasImage'>;
 // All personal data lives here, on this device. Nothing in this store is ever
 // sent to a server.
 
-type Awardable = Exclude<Domain, 'language'>;
 
 interface LifeStore extends LifeState {
   portrait: string | null;
@@ -45,6 +45,26 @@ interface LifeStore extends LifeState {
   addDoc: (d: DocFields, image: string | null) => Promise<string | null>;
   updateDoc: (id: string, d: Partial<DocFields>, image?: string | null) => Promise<string | null>;
   deleteDoc: (id: string) => void;
+
+  // where things live and what they are called
+  setModuleAttr: (id: string, attr: AttrId) => void;
+  moveModule: (id: string, dir: -1 | 1) => void;
+  renameModule: (id: string, title: string) => void;
+  setModuleHidden: (id: string, hidden: boolean) => void;
+  resetLayout: () => void;
+
+  // trackers you define yourself
+  addTracker: (t: { name: string; emoji: string; unit: string; target: number; period: 'day' | 'week'; direction: 'atLeast' | 'atMost'; attr: AttrId }) => string | null;
+  updateTracker: (id: string, t: Partial<Pick<Tracker, 'name' | 'emoji' | 'unit' | 'target' | 'period' | 'direction'>>) => string | null;
+  deleteTracker: (id: string) => void;
+  logTracker: (id: string, day: string, value: number | null) => void;
+
+  // your own daily tasks
+  addTask: (attr: AttrId, title: string) => string | null;
+  renameTask: (id: string, title: string) => string | null;
+  deleteTask: (id: string) => void;
+  toggleTask: (id: string, day?: string) => void;
+
   logDog: (dogIds: string[], kind: DogLogKind, extra?: { minutes?: number; value?: number; note?: string }, day?: string) => void;
   deleteDogLog: (id: string) => void;
   addReminder: (r: { dogId: string; title: string; due: string; everyDays: number | null }) => string | null;
@@ -60,6 +80,7 @@ function snapshot(s: LifeStore): LifeState {
   return {
     version: 1, name: s.name, createdDay: s.createdDay, targets: s.targets, health: s.health,
     money: s.money, noSpend: s.noSpend, dogs: s.dogs, dogLogs: s.dogLogs, reminders: s.reminders, docs: s.docs,
+    layout: s.layout, trackers: s.trackers, tasks: s.tasks,
     thaiXp: s.thaiXp, xp: s.xp, awarded: s.awarded,
   };
 }
@@ -140,10 +161,12 @@ export function sanitize(raw: unknown): LifeState {
     out.reminders = raw.reminders.filter((r: any) => isObj(r) && typeof r.id === 'string' && dogIds.has(r.dogId) && isValidDay(r.due) && typeof r.title === 'string')
       .map((r: any) => ({ id: r.id, dogId: r.dogId, title: r.title.slice(0, 60), due: r.due, everyDays: Number.isFinite(r.everyDays) && r.everyDays > 0 ? Math.round(r.everyDays) : null }));
   }
-  const DOC_KINDS = ['passport', 'visa', 'licence', 'id', 'insurance', 'vaccine', 'medical', 'pedigree', 'other'];
+  const DOC_KINDS = ['vaccine', 'medical', 'pedigree', 'other'];
   if (Array.isArray(raw.docs)) {
+    // Dog records only. (Personal documents such as passports are not supported
+    // and are dropped if an older copy or a backup contains any.)
     out.docs = raw.docs.filter((d: any) => isObj(d) && typeof d.id === 'string' && DOC_KINDS.includes(d.kind)
-      && (d.owner === 'me' || dogIds.has(d.owner)) && typeof d.title === 'string')
+      && dogIds.has(d.owner) && typeof d.title === 'string')
       .map((d: any): DocItem => ({
         id: d.id, owner: d.owner, kind: d.kind, title: d.title.slice(0, 60),
         date: typeof d.date === 'string' && isValidDay(d.date) ? d.date : null,
@@ -152,19 +175,72 @@ export function sanitize(raw: unknown): LifeState {
       }));
   }
   if (isObj(raw.thaiXp)) for (const [d, v] of Object.entries(raw.thaiXp)) if (isValidDay(d) && typeof v === 'number' && v >= 0) out.thaiXp[d] = v;
-  if (isObj(raw.xp)) out.xp = { health: Math.max(0, num(raw.xp.health, 0)), money: Math.max(0, num(raw.xp.money, 0)), dogs: Math.max(0, num(raw.xp.dogs, 0)) };
+  if (isObj(raw.xp)) {
+    // Older saves kept XP per area ({health, money, dogs}); per-module keys replace them.
+    const legacy: Record<string, string> = { health: 'sleep', money: 'spending' };
+    for (const [k, v] of Object.entries(raw.xp)) {
+      if (typeof v !== 'number' || !(v >= 0) || !Number.isFinite(v)) continue;
+      const key = legacy[k] ?? k;
+      if (key.length <= 40) out.xp[key] = (out.xp[key] ?? 0) + v;
+    }
+  }
+  if (Array.isArray(raw.trackers)) {
+    const seen = new Set<string>();
+    for (const t of raw.trackers) {
+      if (!isObj(t) || typeof t.id !== 'string' || seen.has(t.id) || isBuiltin(t.id) || typeof t.name !== 'string' || !t.name.trim()) continue;
+      if (!(Number.isFinite(t.target) && t.target > 0)) continue;
+      seen.add(t.id);
+      const log: Record<string, number> = {};
+      if (isObj(t.log)) for (const [d, v] of Object.entries(t.log)) if (isValidDay(d) && typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e6) log[d] = v;
+      out.trackers.push({
+        id: t.id, name: t.name.trim().slice(0, 30), emoji: String(t.emoji || '📈').slice(0, 8), unit: String(t.unit ?? '').slice(0, 12),
+        target: t.target, period: t.period === 'week' ? 'week' : 'day', direction: t.direction === 'atMost' ? 'atMost' : 'atLeast',
+        log, createdDay: typeof t.createdDay === 'string' && isValidDay(t.createdDay) ? t.createdDay : out.createdDay,
+      });
+    }
+  }
+  if (isObj(raw.layout)) {
+    const known = new Set<string>([...out.trackers.map(t => t.id)]);
+    for (const [id, c] of Object.entries(raw.layout)) {
+      if (!(known.has(id) || isBuiltin(id)) || !isObj(c)) continue;
+      const cfg: ModuleCfg = {};
+      if (isAttrId(c.attr)) cfg.attr = c.attr;
+      if (typeof c.order === 'number' && Number.isFinite(c.order)) cfg.order = c.order;
+      if (typeof c.title === 'string' && c.title.trim()) cfg.title = c.title.trim().slice(0, 40);
+      if (c.hidden === true) cfg.hidden = true;
+      out.layout[id] = cfg;
+    }
+  }
+  if (Array.isArray(raw.tasks)) {
+    const seen = new Set<string>();
+    for (const k of raw.tasks) {
+      if (!isObj(k) || typeof k.id !== 'string' || seen.has(k.id) || !isAttrId(k.attr) || typeof k.title !== 'string' || !k.title.trim()) continue;
+      seen.add(k.id);
+      const done = Array.isArray(k.done) ? [...new Set(k.done.filter((d: unknown): d is string => typeof d === 'string' && isValidDay(d)))].sort() as string[] : [];
+      out.tasks.push({ id: k.id, attr: k.attr, title: k.title.trim().slice(0, 80), createdDay: typeof k.createdDay === 'string' && isValidDay(k.createdDay) ? k.createdDay : out.createdDay, done });
+    }
+  }
   if (isObj(raw.awarded)) for (const k of Object.keys(raw.awarded)) out.awarded[k] = true;
   return out;
+}
+
+// Deletes stored pictures that no record points at. Only ever runs after a
+// successful read of the saved data, so a bad read can never wipe pictures.
+async function gcImages(s: LifeState) {
+  try {
+    const keep = new Set<string>([...s.docs.map(d => docImageKey(d.id)), ...s.dogs.filter(d => d.hasPhoto).map(d => dogImageKey(d.id))]);
+    for (const k of await imageKeys()) if (!keep.has(k)) await deleteImage(k);
+  } catch { /* best effort */ }
 }
 
 const clampNum = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 function clampN(n: number, lo: number, hi: number) { return Math.min(hi, Math.max(lo, n)); }
 
-const KINDS: DocKind[] = ['passport', 'visa', 'licence', 'id', 'insurance', 'vaccine', 'medical', 'pedigree', 'other'];
+const KINDS: DocKind[] = ['vaccine', 'medical', 'pedigree', 'other'];
 function validateDoc(d: DocFields, dogs: Dog[]): string | null {
   if (!KINDS.includes(d.kind)) return 'Pick what kind of document this is.';
   if (!d.title.trim()) return 'Give it a title.';
-  if (d.owner !== 'me' && !dogs.some(g => g.id === d.owner)) return 'That dog no longer exists.';
+  if (!dogs.some(g => g.id === d.owner)) return 'That dog no longer exists.';
   if (d.date && !isValidDay(d.date)) return 'Dates must look like 2026-12-31.';
   if (d.expires && !isValidDay(d.expires)) return 'Dates must look like 2026-12-31.';
   return null;
@@ -179,11 +255,11 @@ function cleanDoc(d: DocFields): DocFields {
 
 export const useLifeStore = create<LifeStore>((set, get) => {
   // Apply a change, persist it, and optionally grant one-time XP.
-  const commit = (patch: Partial<LifeState>, award?: { domain: Awardable; key: string; amount: number }) => {
+  const commit = (patch: Partial<LifeState>, award?: { mod: string; key: string; amount: number }) => {
     set(prev => {
       const next: Partial<LifeState> = { ...patch };
       if (award && !prev.awarded[award.key]) {
-        next.xp = { ...prev.xp, [award.domain]: prev.xp[award.domain] + award.amount };
+        next.xp = { ...prev.xp, [award.mod]: (prev.xp[award.mod] ?? 0) + award.amount };
         next.awarded = { ...prev.awarded, [award.key]: true };
       }
       return next as Partial<LifeStore>;
@@ -206,6 +282,10 @@ export const useLifeStore = create<LifeStore>((set, get) => {
         const state = raw ? sanitize(JSON.parse(raw)) : emptyState();
         set({ ...state, portrait: portrait || null, isLoaded: true });
         if (!raw) persist(get());          // pin the start date of a brand-new tracker
+        else {
+          persist(get());                  // writes the migrated shape back
+          void gcImages(state);            // drop pictures nothing refers to (e.g. removed document types)
+        }
       } catch {
         set({ ...emptyState(), isLoaded: true });
       }
@@ -238,10 +318,11 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       const keys = Object.keys(patch) as (keyof HealthDay)[];
       // Drinks are logged honestly, never rewarded: alcohol earns no XP.
       const firstField = keys.find(k => k !== 'alcohol' && patch[k] !== undefined && cur[k] === undefined);
+      const modOf: Record<string, string> = { sleepH: 'sleep', workoutMin: 'move', mood: 'mood', weightKg: 'weight' };
       // Fixing up an older day is always allowed, but only today and yesterday earn XP.
       const age = daysBetween(day, dayKey());
       commit({ health: { ...get().health, [day]: merged } },
-        firstField && age >= 0 && age <= 1 ? { domain: 'health', key: `h:${firstField}:${day}`, amount: 10 } : undefined);
+        firstField && age >= 0 && age <= 1 ? { mod: modOf[firstField] ?? 'sleep', key: `h:${firstField}:${day}`, amount: 10 } : undefined);
     },
 
     addHealth: (day, field, delta) => {
@@ -259,7 +340,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       // Keyed by day + position, not entry id, so delete-and-re-add can't farm XP.
       const n = get().money.filter(e => e.day === d).length;
       commit({ money: [...get().money, entry] },
-        n < 5 ? { domain: 'money', key: `m:${d}:${n}`, amount: kind === 'saving' && amount > 0 ? 8 : 3 } : undefined);
+        n < 5 ? { mod: kind === 'saving' ? 'savings' : 'spending', key: `m:${d}:${n}`, amount: kind === 'saving' && amount > 0 ? 8 : 3 } : undefined);
       return null;
     },
     updateMoney: (id, p) => {
@@ -276,7 +357,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
     setNoSpend: (day, on) => {
       const ns = { ...get().noSpend };
       if (on) ns[day] = true; else delete ns[day];
-      commit({ noSpend: ns }, on ? { domain: 'money', key: `ns:${day}`, amount: 5 } : undefined);
+      commit({ noSpend: ns }, on ? { mod: 'spending', key: `ns:${day}`, amount: 5 } : undefined);
     },
 
     addDog: (d) => {
@@ -356,6 +437,101 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       commit({ docs: get().docs.filter(d => d.id !== id) });
     },
 
+    // ── layout ────────────────────────────────────────────────────────────
+    setModuleAttr: (id, attr) => {
+      if (!isAttrId(attr)) return;
+      if (!isBuiltin(id) && !get().trackers.some(t => t.id === id)) return;
+      commit({ layout: moveToAttr(snapshot(get()), id, attr) });
+    },
+    moveModule: (id, dir) => commit({ layout: reorderModule(snapshot(get()), id, dir) }),
+    renameModule: (id, title) => {
+      if (!isBuiltin(id) && !get().trackers.some(t => t.id === id)) return;
+      const t = title.trim().slice(0, 40);
+      const cur = { ...get().layout[id] };
+      if (t) cur.title = t; else delete cur.title;
+      commit({ layout: { ...get().layout, [id]: cur } });
+    },
+    setModuleHidden: (id, hidden) => {
+      if (!isBuiltin(id) && !get().trackers.some(t => t.id === id)) return;
+      const cur = { ...get().layout[id] };
+      if (hidden) cur.hidden = true; else delete cur.hidden;
+      commit({ layout: { ...get().layout, [id]: cur } });
+    },
+    // Back to the original arrangement. Custom trackers keep their place.
+    resetLayout: () => {
+      const keep: Record<string, ModuleCfg> = {};
+      for (const t of get().trackers) if (get().layout[t.id]) keep[t.id] = get().layout[t.id];
+      commit({ layout: keep });
+    },
+
+    // ── trackers ──────────────────────────────────────────────────────────
+    addTracker: (t) => {
+      const name = t.name.trim();
+      if (!name) return 'Give it a name.';
+      if (!(Number.isFinite(t.target) && t.target > 0)) return 'The target must be a number above 0.';
+      if (t.target > 1e6) return 'That target is too large.';
+      if (!isAttrId(t.attr)) return 'Pick where it belongs.';
+      if (get().trackers.length >= 60) return 'That is plenty of trackers already.';
+      const id = `tr${uid()}`;
+      const tracker: Tracker = {
+        id, name: name.slice(0, 30), emoji: t.emoji || '📈', unit: t.unit.trim().slice(0, 12), target: t.target,
+        period: t.period, direction: t.direction, log: {}, createdDay: dayKey(),
+      };
+      const layout = moveToAttr({ ...snapshot(get()), trackers: [...get().trackers, tracker] }, id, t.attr);
+      commit({ trackers: [...get().trackers, tracker], layout });
+      return null;
+    },
+    updateTracker: (id, t) => {
+      if (t.name !== undefined && !t.name.trim()) return 'Give it a name.';
+      if (t.target !== undefined && !(Number.isFinite(t.target) && t.target > 0 && t.target <= 1e6)) return 'The target must be a number above 0.';
+      commit({ trackers: get().trackers.map(x => (x.id !== id ? x : {
+        ...x, ...t, name: (t.name ?? x.name).trim().slice(0, 30), unit: (t.unit ?? x.unit).trim().slice(0, 12),
+      })) });
+      return null;
+    },
+    deleteTracker: (id) => {
+      const layout = { ...get().layout }; delete layout[id];
+      const xp = { ...get().xp }; delete xp[id];
+      commit({ trackers: get().trackers.filter(t => t.id !== id), layout, xp });
+    },
+    logTracker: (id, day, value) => {
+      if (!isValidDay(day)) return;
+      const tr = get().trackers.find(t => t.id === id);
+      if (!tr) return;
+      const log = { ...tr.log };
+      if (value === null || !Number.isFinite(value)) delete log[day]; else log[day] = clampNum(Math.round(value * 100) / 100, 0, 1e6);
+      const age = daysBetween(day, dayKey());
+      commit({ trackers: get().trackers.map(t => (t.id === id ? { ...t, log } : t)) },
+        tr.log[day] === undefined && value !== null && age >= 0 && age <= 1 ? { mod: id, key: `tr:${id}:${day}`, amount: 5 } : undefined);
+    },
+
+    // ── daily tasks ───────────────────────────────────────────────────────
+    addTask: (attr, title) => {
+      if (!isAttrId(attr)) return 'Pick a category.';
+      const t = title.trim();
+      if (!t) return 'Write the task first.';
+      if (get().tasks.length >= 200) return 'That is plenty of tasks already.';
+      commit({ tasks: [...get().tasks, { id: uid(), attr, title: t.slice(0, 80), createdDay: dayKey(), done: [] }] });
+      return null;
+    },
+    renameTask: (id, title) => {
+      const t = title.trim();
+      if (!t) return 'Write the task first.';
+      commit({ tasks: get().tasks.map(k => (k.id === id ? { ...k, title: t.slice(0, 80) } : k)) });
+      return null;
+    },
+    deleteTask: (id) => commit({ tasks: get().tasks.filter(k => k.id !== id) }),
+    toggleTask: (id, onDay) => {
+      const day = onDay && isValidDay(onDay) ? onDay : dayKey();
+      const task = get().tasks.find(k => k.id === id);
+      if (!task) return;
+      const on = !task.done.includes(day);
+      const done = on ? [...task.done, day].sort() : task.done.filter(d => d !== day);
+      const age = daysBetween(day, dayKey());
+      commit({ tasks: get().tasks.map(k => (k.id === id ? { ...k, done } : k)) },
+        on && age >= 0 && age <= 1 ? { mod: `task:${task.attr}`, key: `tk:${id}:${day}`, amount: 5 } : undefined);
+    },
+
     logDog: (dogIds, kind, extra, onDay) => {
       const now = Date.now();
       const day = onDay && isValidDay(onDay) ? onDay : dayKey();
@@ -367,7 +543,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       const todayAll = get().dogLogs.filter(l => l.day === day).length;
       const sameKind = get().dogLogs.filter(l => l.day === day && l.kind === kind).length;
       commit({ dogLogs: [...get().dogLogs, ...logs] },
-        todayAll < 12 ? { domain: 'dogs', key: `d:${day}:${kind}:${sameKind}`, amount: (kind === 'walk' ? 8 : 5) * logs.length } : undefined);
+        todayAll < 12 ? { mod: 'dogs', key: `d:${day}:${kind}:${sameKind}`, amount: (kind === 'walk' ? 8 : 5) * logs.length } : undefined);
     },
     deleteDogLog: (id) => commit({ dogLogs: get().dogLogs.filter(l => l.id !== id) }),
 
@@ -393,7 +569,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       const reminders = nd
         ? get().reminders.map(x => (x.id === id ? { ...x, due: nd } : x))
         : get().reminders.filter(x => x.id !== id);
-      commit({ reminders }, { domain: 'dogs', key: `r:${id}:${today}`, amount: 15 });
+      commit({ reminders }, { mod: 'dogs', key: `r:${id}:${today}`, amount: 15 });
     },
     deleteReminder: (id) => commit({ reminders: get().reminders.filter(r => r.id !== id) }),
 

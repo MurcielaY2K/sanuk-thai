@@ -6,10 +6,7 @@ import { useUserStore } from '../store/userStore';
 import { Colors } from '../constants/colors';
 import BottomTabBar, { TabId } from '../components/BottomTabBar';
 import HomeTab from '../components/tabs/HomeTab';
-import ThaiTab from '../components/tabs/ThaiTab';
-import HealthTab from '../components/tabs/HealthTab';
-import MoneyTab from '../components/tabs/MoneyTab';
-import DogsTab from '../components/tabs/DogsTab';
+import AttributeTab from '../components/tabs/AttributeTab';
 import RewardToast from '../components/RewardToast';
 import { initProgressSync, restoreProfileFromCloud, pullAndMerge } from '../lib/progressSync';
 
@@ -54,11 +51,7 @@ export default function HomeScreen() {
   return (
     <View style={styles.root}>
       <View style={styles.content}>
-        {activeTab === 'home'   && <HomeTab onGo={setActiveTab} />}
-        {activeTab === 'thai'   && <ThaiTab />}
-        {activeTab === 'health' && <HealthTab />}
-        {activeTab === 'money'  && <MoneyTab />}
-        {activeTab === 'dogs'   && <DogsTab />}
+        {activeTab === 'home' ? <HomeTab onGo={setActiveTab} /> : <AttributeTab key={activeTab} attr={activeTab} />}
       </View>
       <BottomTabBar active={activeTab} onPress={setActiveTab} />
 

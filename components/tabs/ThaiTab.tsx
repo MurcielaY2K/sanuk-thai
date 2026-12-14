@@ -6,7 +6,7 @@ import DatabaseTab from './DatabaseTab';
 import LevelPicker from '../LevelPicker';
 import { Chip } from '../life/ui';
 import { useProgressStore } from '../../store/progressStore';
-import { DOMAIN_META } from '../../lib/life';
+import { ATTR_BY_ID } from '../../lib/life';
 import { track } from '../../lib/analytics';
 import { Colors } from '../../constants/colors';
 
@@ -27,7 +27,7 @@ export default function ThaiTab() {
     <View style={s.root}>
       <View style={s.seg} accessibilityRole="tablist">
         {([['path', 'Path'], ['practice', 'Practice'], ['words', 'Words']] as [Sub, string][]).map(([id, label]) => (
-          <Chip key={id} label={label} active={sub === id} color={DOMAIN_META.language.color} onPress={() => setSub(id)} />
+          <Chip key={id} label={label} active={sub === id} color={ATTR_BY_ID.intelligence.color} onPress={() => setSub(id)} />
         ))}
       </View>
       <View style={{ flex: 1 }}>

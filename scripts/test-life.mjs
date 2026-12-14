@@ -156,26 +156,160 @@ t('trend compares with the previous 7 days, only once there is history', () => {
   assert.equal(L.computeStats(s, ctx).find(x => x.id === 'budget').trend, null);      // not a windowed stat
 });
 
-t('document expiry windows and notices', () => {
+t('dog record due dates: windows and notices (dogs only)', () => {
   const today = '2026-12-12';
-  assert.equal(L.docStatus({ kind: 'passport', expires: null }, today).level, 'none');
-  assert.equal(L.docStatus({ kind: 'passport', expires: '2027-12-12' }, today).level, 'ok');
-  assert.equal(L.docStatus({ kind: 'passport', expires: '2027-04-01' }, today).level, 'soon');   // < 180 days
-  assert.equal(L.docStatus({ kind: 'licence', expires: '2027-04-01' }, today).level, 'ok');       // 60-day window
-  assert.equal(L.docStatus({ kind: 'licence', expires: '2027-01-30' }, today).level, 'soon');
-  assert.equal(L.docStatus({ kind: 'vaccine', expires: '2027-01-05' }, today).level, 'soon');     // 24 days
-  assert.equal(L.docStatus({ kind: 'passport', expires: '2026-12-11' }, today).level, 'expired');
-  assert.equal(L.docStatus({ kind: 'passport', expires: '2026-12-12' }, today).days, 0);
+  assert.equal(L.docStatus({ kind: 'vaccine', expires: null }, today).level, 'none');
+  assert.equal(L.docStatus({ kind: 'vaccine', expires: '2027-12-12' }, today).level, 'ok');
+  assert.equal(L.docStatus({ kind: 'vaccine', expires: '2027-01-05' }, today).level, 'soon');     // 24 days < 30
+  assert.equal(L.docStatus({ kind: 'vaccine', expires: '2027-02-05' }, today).level, 'ok');       // 55 days
+  assert.equal(L.docStatus({ kind: 'pedigree', expires: '2027-01-30' }, today).level, 'soon');    // 60-day window for other papers
+  assert.equal(L.docStatus({ kind: 'vaccine', expires: '2026-12-11' }, today).level, 'expired');
+  assert.equal(L.docStatus({ kind: 'vaccine', expires: '2026-12-12' }, today).days, 0);
   const s = L.emptyState('2026-12-01');
   s.dogs = [{ id: 'd1', name: 'Rex', breed: '', birthday: null, emoji: '🐕', notes: '', sex: '', color: '', microchip: '', neutered: null, vet: '', vetPhone: '', hasPhoto: false }];
-  const doc = (o) => ({ id: Math.random() + '', owner: 'me', kind: 'passport', title: 'Passport', date: null, expires: null, number: '', notes: '', hasImage: false, ...o });
-  s.docs = [doc({ expires: '2027-12-12' }), doc({ expires: '2027-03-01' }), doc({ title: 'Visa', kind: 'visa', expires: '2026-12-01' }),
-            doc({ owner: 'd1', kind: 'vaccine', title: 'Rabies', expires: '2026-12-20' })];
+  const doc = (o) => ({ id: Math.random() + '', owner: 'd1', kind: 'vaccine', title: 'Rabies', date: null, expires: null, number: '', notes: '', hasImage: false, ...o });
+  s.docs = [doc({ expires: '2027-12-12' }), doc({ title: 'Parvo', expires: '2026-12-20' }), doc({ title: 'DHPP', expires: '2026-12-01' }),
+            doc({ owner: 'gone', title: 'Orphan', expires: '2026-12-13' })];
   const n = L.docNotices(s, today);
-  assert.equal(n.length, 3);
-  assert.equal(n[0].level, 'expired'); assert.equal(n[0].text, 'Visa expired 11 days ago');
-  assert.ok(n.some(x => x.text === 'Passport expires in 79 days'));
-  assert.ok(n.some(x => x.text === 'Rabies (Rex) due in 8 days'));
+  assert.equal(n.length, 2);                                   // a record for a dog that no longer exists is ignored
+  assert.equal(n[0].text, 'DHPP (Rex) was due 11 days ago');   // expired first
+  assert.equal(n[1].text, 'Parvo (Rex) due in 8 days');
+});
+
+const mkTask = (id, attr, createdDay, done = []) => ({ id, attr, title: id, createdDay, done });
+const mkTracker = (o) => ({ id: 'tr1', name: 'Drawing', emoji: '🎨', unit: 'min', target: 30, period: 'day', direction: 'atLeast', log: {}, createdDay: '2026-12-01', ...o });
+const CTX = (today) => ({ today, masteredWords: 0, thaiXpTotal: 0 });
+
+t('seven attributes in the right order, and where each built-in module starts', () => {
+  assert.deepEqual(L.ATTRS.map(a => a.label), ['Intelligence', 'Charisma', 'Strength', 'Finance', 'Animal', 'Creativity', 'Business']);
+  assert.deepEqual(L.ATTRS.map(a => a.short), ['INT', 'CHA', 'STR', 'FIN', 'ANI', 'CRE', 'BUS']);
+  assert.equal(new Set(L.ATTRS.map(a => a.color)).size, 7);
+  const s = L.emptyState('2026-12-01');
+  const names = (attr) => L.modulesIn(s, attr).map(m => m.id);
+  assert.deepEqual(names('intelligence'), ['thai']);
+  assert.deepEqual(names('strength'), ['sleep', 'move', 'alcohol', 'weight', 'mood']);
+  assert.deepEqual(names('finance'), ['spending', 'savings']);
+  assert.deepEqual(names('animal'), ['dogs']);
+  for (const a of ['charisma', 'creativity', 'business']) assert.deepEqual(names(a), []);
+});
+
+t('modules can be moved, reordered, renamed and hidden', () => {
+  const s = L.emptyState('2026-12-01');
+  s.layout = L.moveToAttr(s, 'alcohol', 'charisma');
+  assert.deepEqual(L.modulesIn(s, 'charisma').map(m => m.id), ['alcohol']);
+  assert.ok(!L.modulesIn(s, 'strength').some(m => m.id === 'alcohol'));
+  s.layout = L.moveToAttr(s, 'weight', 'charisma');                       // lands after the existing one
+  assert.deepEqual(L.modulesIn(s, 'charisma').map(m => m.id), ['alcohol', 'weight']);
+  s.layout = L.reorderModule(s, 'weight', -1);
+  assert.deepEqual(L.modulesIn(s, 'charisma').map(m => m.id), ['weight', 'alcohol']);
+  s.layout = L.reorderModule(s, 'weight', -1);                            // already first → unchanged
+  assert.deepEqual(L.modulesIn(s, 'charisma').map(m => m.id), ['weight', 'alcohol']);
+  s.layout = L.reorderModule(s, 'alcohol', 1);                            // already last → unchanged
+  assert.deepEqual(L.modulesIn(s, 'charisma').map(m => m.id), ['weight', 'alcohol']);
+  s.layout = { ...s.layout, sleep: { ...s.layout.sleep, title: 'Rest' } };
+  assert.equal(L.modulesIn(s, 'strength').find(m => m.id === 'sleep').title, 'Rest');
+  assert.equal(L.modulesIn(s, 'strength').find(m => m.id === 'sleep').defaultTitle, 'Sleep');
+  s.layout = { ...s.layout, move: { ...s.layout.move, hidden: true } };
+  assert.ok(!L.modulesIn(s, 'strength').some(m => m.id === 'move'));
+  assert.ok(L.modulesIn(s, 'strength', true).some(m => m.id === 'move'));       // still there, just hidden
+  assert.equal(L.moduleAttr(s, 'alcohol'), 'charisma');
+});
+
+t('custom trackers: day and week, at-least and at-most', () => {
+  const today = '2026-12-12';
+  const s = L.emptyState('2026-12-01');
+  let tr = mkTracker({ log: {} });
+  assert.equal(L.trackerStatAt(s, tr, today).score, null);                          // never logged → nothing to judge
+  tr = mkTracker({ log: { '2026-12-12': 15 } });
+  assert.equal(L.trackerStatAt(s, tr, today).value, '15/30 min');
+  // window = 12-06..12-12; 12-06..12-11 unlogged count 0, today 15/30 = .5 → 0.5/7
+  assert.equal(L.trackerStatAt(s, tr, today).score, 7);
+  tr = mkTracker({ log: Object.fromEntries(['06', '07', '08', '09', '10', '11', '12'].map(d => [`2026-12-${d}`, 30])) });
+  assert.equal(L.trackerStatAt(s, tr, today).score, 100);
+  tr = mkTracker({ createdDay: '2026-12-12', log: { '2026-12-12': 30 } });          // brand new tracker: only today is judged
+  assert.equal(L.trackerStatAt(s, tr, today).score, 100);
+  // weekly, at least: 60 of 120 → 50
+  tr = mkTracker({ period: 'week', target: 120, unit: 'min', log: { '2026-12-10': 60 } });
+  const w = L.trackerStatAt(s, tr, today);
+  assert.equal(w.score, 50); assert.equal(w.value, '60/120 min'); assert.match(w.hint, /At least 120 min a week/);
+  // weekly, at most (a limit): under = 100, double = 0, unlogged days are fine
+  tr = mkTracker({ period: 'week', direction: 'atMost', target: 4, unit: 'cups', log: { '2026-12-10': 3 } });
+  assert.equal(L.trackerStatAt(s, tr, today).score, 100);
+  tr.log['2026-12-11'] = 5;                                                         // 8 = 2× the limit
+  assert.equal(L.trackerStatAt(s, tr, today).score, 0);
+  tr.log['2026-12-11'] = 2;                                                         // 5 vs 4 → 75
+  assert.equal(L.trackerStatAt(s, tr, today).score, 75);
+  // daily, at most
+  tr = mkTracker({ direction: 'atMost', target: 2, unit: 'drinks', log: { '2026-12-11': 4 } });
+  assert.equal(L.trackerStatAt(s, tr, today).score, 86);                            // 6 good days + one 0-day (4 vs 2 = 2× → 0) → 6/7
+  // trend flows through allStats
+  const st = L.emptyState('2026-12-01'); st.layout = { tr1: { attr: 'creativity', order: 0 } };
+  st.trackers = [mkTracker({ log: Object.fromEntries(['13', '14', '15', '16', '17', '18', '19'].map(d => [`2026-12-${d}`, 30])) })];
+  const stat = L.allStats(st, CTX('2026-12-20')).find(x => x.id === 't:tr1');
+  assert.equal(stat.module, 'tr1'); assert.equal(stat.trend, 86);                   // this week 100 vs previous week 14 (… never logged → 0)
+});
+
+t('your own daily tasks: quests, history, streak, score', () => {
+  const s = L.emptyState('2026-12-05');
+  s.tasks = [mkTask('read', 'intelligence', '2026-12-05', ['2026-12-10', '2026-12-11', '2026-12-12']), mkTask('call', 'charisma', '2026-12-11', ['2026-12-12'])];
+  const q12 = L.questsForDay(s, '2026-12-12');
+  assert.ok(q12.find(q => q.taskId === 'read').done && q12.find(q => q.taskId === 'call').done);
+  assert.equal(q12.find(q => q.taskId === 'call').attr, 'charisma');
+  assert.equal(L.questsForDay(s, '2026-12-10').filter(q => q.taskId).length, 1);    // 'call' did not exist yet
+  assert.equal(L.questsForDay(s, '2026-12-10').find(q => q.taskId === 'read').done, true);
+  assert.equal(L.questsForDay(s, '2026-12-09').find(q => q.taskId === 'read').done, false);
+  // the day counts for the streak when half of ALL quests (4 automatic + tasks) are done: 2 of 6 isn't enough
+  assert.equal(L.dayCounts(s, '2026-12-12'), false);
+  s.health['2026-12-12'] = { sleepH: 8, workoutMin: 40 };                           // 4 of 6
+  assert.equal(L.dayCounts(s, '2026-12-12'), true);
+  // task consistency score per attribute
+  assert.equal(L.tasksScoreAt(s, 'intelligence', '2026-12-12'), 43);                // days 06..12: done on 10,11,12 → 3/7
+  assert.equal(L.tasksScoreAt(s, 'charisma', '2026-12-12'), 50);                    // exists from the 11th: not done on 11 (0), done on 12 (1) → 1/2
+  assert.equal(L.tasksScoreAt(s, 'finance', '2026-12-12'), null);                   // no tasks there
+});
+
+t('attribute summaries: score mix, XP that follows a moved module, empty attributes', () => {
+  const today = '2026-12-12';
+  const s = L.emptyState('2026-12-05');
+  s.health[today] = { sleepH: 7.5 };                                                // sleep stat: 100, in Strength
+  s.xp = { sleep: 120, alcohol: 40, spending: 15, 'task:charisma': 25 };
+  const sum = () => Object.fromEntries(L.attrSummaries(s, { today, masteredWords: 0, thaiXpTotal: 30 }).map(a => [a.attr.id, a]));
+  let a = sum();
+  assert.equal(a.strength.xp, 160); assert.equal(a.strength.level, 2);              // sleep 120 + alcohol 40
+  assert.equal(a.intelligence.xp, 30);                                              // Thai study's XP is the lesson XP
+  assert.equal(a.finance.xp, 15); assert.equal(a.charisma.xp, 25);
+  for (const k of ['charisma', 'creativity', 'business']) assert.equal(a[k].modules.length, 0);
+  assert.equal(a.creativity.score, null); assert.equal(a.business.score, null);
+  // move Alcohol to Charisma: its XP goes with it, the total is unchanged
+  const total = (x) => Object.values(x).reduce((n, v) => n + v.xp, 0);
+  const before = total(a);
+  s.layout = L.moveToAttr(s, 'alcohol', 'charisma');
+  a = sum();
+  assert.equal(a.strength.xp, 120); assert.equal(a.charisma.xp, 65); assert.equal(total(a), before);
+  assert.ok(a.charisma.stats.some(x => x.id === 'alcohol'));
+  assert.ok(!a.strength.stats.some(x => x.id === 'alcohol'));
+  // hidden modules stop counting toward the score and the quests
+  s.layout = { ...s.layout, sleep: { ...s.layout.sleep, hidden: true } };
+  a = sum();
+  assert.ok(!a.strength.stats.some(x => x.id === 'sleep'));
+  assert.ok(!L.questsForDay(s, today).some(q => q.id === 'sleep'));
+  // score = mean of its stats and its task consistency
+  s.layout = {}; s.health[today] = { sleepH: 7.5, workoutMin: 15 };                 // sleep 100, move ≈ 100 (prorated), alcohol 100
+  s.tasks = [mkTask('lift', 'strength', '2026-12-05', [])];                         // never ticked: 0 over the days that exist
+  a = sum();
+  const strengthScores = a.strength.stats.map(x => x.score).filter(v => v !== null);
+  const expect = Math.round((strengthScores.reduce((n, v) => n + v, 0) + 0) / (strengthScores.length + 1));
+  assert.equal(a.strength.score, expect);
+  assert.ok(a.strength.score < 100);
+  // quests count per attribute
+  assert.ok(a.strength.tasks.total >= 3);
+  assert.equal(L.overallScore(a ? Object.values(a) : []) !== null, true);
+});
+
+t('XP totals and levels', () => {
+  assert.equal(L.moduleXp({ xp: { sleep: 5 } }, { thaiXpTotal: 77 }, 'thai'), 77);
+  assert.equal(L.moduleXp({ xp: { sleep: 5 } }, { thaiXpTotal: 77 }, 'sleep'), 5);
+  assert.equal(L.moduleXp({ xp: {} }, { thaiXpTotal: 0 }, 'weight'), 0);
 });
 
 t('levels', () => {

@@ -20,22 +20,9 @@ export default function SettingsScreen() {
   const [nameSaved, setNameSaved] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pasted, setPasted] = useState('');
-  const targets = useLifeStore(s => s.targets);
-  const [tXp, setTXp] = useState(String(targets.thaiXpPerDay));
-  const [tWords, setTWords] = useState(String(targets.wordGoal));
-  const [tErr, setTErr] = useState<string | null>(null);
-  const [tSaved, setTSaved] = useState(false);
-  const saveThai = () => {
-    const xp = parseNum(tXp), w = parseNum(tWords);
-    if (xp === null || Number.isNaN(xp) || xp < 5 || xp > 500) return setTErr('Daily XP should be 5–500.');
-    if (w === null || Number.isNaN(w) || w < 10 || w > 5000) return setTErr('Word goal should be 10–5000.');
-    setTErr(null);
-    useLifeStore.getState().setTargets({ thaiXpPerDay: Math.round(xp), wordGoal: Math.round(w) });
-    setTSaved(true); setTimeout(() => setTSaved(false), 1500);
-  };
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
-
+  const [confirmLayout, setConfirmLayout] = useState(false);
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
   const say = (ok: boolean, text: string) => setMsg({ ok, text });
 
@@ -106,16 +93,26 @@ export default function SettingsScreen() {
       </Card>
 
       <Card>
-        <SectionTitle>DOCUMENTS</SectionTitle>
-        <Text style={s.p}>Passport, visa, licence and other papers — with pictures.</Text>
-        <Btn label="MY DOCUMENTS ›" onPress={() => router.push('/documents')} />
+        <SectionTitle>ARRANGEMENT</SectionTitle>
+        <Text style={s.p}>Open any attribute and tap ✎ on a section to rename it, move it to another attribute, reorder it or hide it. Trackers you made stay where you put them.</Text>
+        {!confirmLayout ? (
+          <Btn ghost label="RESET SECTIONS TO THE ORIGINAL ARRANGEMENT" onPress={() => setConfirmLayout(true)} />
+        ) : (
+          <View style={s.warn} accessibilityRole="alert">
+            <Text style={s.warnText}>Moved, renamed and hidden sections go back to where they started. Nothing you logged is deleted.</Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Btn small label="YES, RESET" color={Colors.rose} onPress={() => { useLifeStore.getState().resetLayout(); setConfirmLayout(false); say(true, 'Arrangement reset.'); }} />
+              <Btn small ghost label="CANCEL" onPress={() => setConfirmLayout(false)} />
+            </View>
+          </View>
+        )}
       </Card>
 
       <Card>
         <SectionTitle>BACKUP</SectionTitle>
         <Text style={s.p}>
           Your data is stored only in this browser. If you clear site data or switch device it is gone — so save a
-          backup file now and then. It includes your dashboard, your Thai progress and every picture (dogs, passport, documents).
+          backup file now and then. It includes your dashboard, your Thai progress and your dogs' pictures.
         </Text>
         <Btn label="DOWNLOAD BACKUP" onPress={doExport} />
         {Platform.OS === 'web' ? (
@@ -138,23 +135,12 @@ export default function SettingsScreen() {
       </Card>
 
       <Card>
-        <SectionTitle>THAI TARGETS</SectionTitle>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Field label="XP / DAY" value={tXp} onChangeText={setTXp} numeric />
-          <Field label="WORDS TO MASTER" value={tWords} onChangeText={setTWords} numeric />
-        </View>
-        <ErrorText>{tErr}</ErrorText>
-        <Btn label={tSaved ? '✓ SAVED' : 'SAVE THAI TARGETS'} onPress={saveThai} />
-        <Text style={s.p}>Health, money and dog targets are on their own tabs.</Text>
-      </Card>
-
-      <Card>
         <SectionTitle>DANGER ZONE</SectionTitle>
         {!confirmReset ? (
           <Btn ghost label="CLEAR DASHBOARD DATA" onPress={() => setConfirmReset(true)} />
         ) : (
           <View style={s.warn} accessibilityRole="alert">
-            <Text style={s.warnText}>This deletes all health, money and dog data, your documents and pictures, your targets and your photo. Thai progress is kept. Download a backup first if unsure.</Text>
+            <Text style={s.warnText}>This deletes everything you logged and arranged — trackers, tasks, health, money, dogs and their pictures, targets and your photo. Thai progress is kept. Download a backup first if unsure.</Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Btn small label="YES, DELETE IT" color={Colors.rose} onPress={doReset} />
               <Btn small ghost label="CANCEL" onPress={() => setConfirmReset(false)} />

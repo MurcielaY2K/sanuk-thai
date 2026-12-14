@@ -428,7 +428,9 @@ export class HeroScene {
       n.hasScore = st.score !== null;
       n.target = st.score ?? 0;
       n.color.set(st.color);
-      n.coreMat.color.set(st.score === null ? '#cfcbbd' : st.color);
+      // no score yet: a washed-out version of the attribute's own colour, so they stay tellable apart
+      n.coreMat.color.set(st.color);
+      if (st.score === null) n.coreMat.color.lerp(new THREE.Color('#d8d4c6'), 0.62);
       n.gaugeMat.color.set(st.color);
       (n.halo.material as THREE.MeshBasicMaterial).color.set(st.color);
     });
