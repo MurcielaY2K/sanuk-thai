@@ -42,12 +42,12 @@ export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conv = getConversation(id ?? '');
 
-  const { hearts, loseHeart, earnXP, completeLesson, setLessonStars, isPremium, skillLevel, lessonProgress } = useProgressStore();
+  const { hearts, loseHeart, earnXP, completeLesson, setLessonStars, isPremium, skillLevel, lessonProgress, xp } = useProgressStore();
   const { speakerGender, setSpeakerGender, isLoaded: prefsLoaded, load: loadPrefs } = usePrefsStore();
   useEffect(() => { if (!prefsLoaded) loadPrefs(); }, []);
 
   // Same deep-link gate as lessons: only reachable through progression.
-  const state = conv ? conversationState(conv, lessonProgress, isPremium) : 'locked';
+  const state = conv ? conversationState(conv, lessonProgress, isPremium, xp) : 'locked';
   const unlocked = state === 'available' || state === 'complete';
   const romAlways = skillLevel === 'beginner';
 
@@ -168,7 +168,7 @@ export default function ConversationScreen() {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.center}>
-          <Text style={styles.errorText}>{!conv ? 'Conversation not found' : '🔒 Locked — finish more lessons in this world first'}</Text>
+          <Text style={styles.errorText}>{!conv ? 'Conversation not found' : '🔒 Locked — finish more lessons in this world, or earn more XP'}</Text>
           <TouchableOpacity accessibilityRole="button" style={styles.backBtn} onPress={leave}>
             <Text style={styles.backBtnText}>← Back</Text>
           </TouchableOpacity>

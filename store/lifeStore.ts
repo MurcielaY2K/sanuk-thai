@@ -30,8 +30,13 @@ interface LifeStore extends LifeState {
   setTargets: (t: Partial<Targets>) => void;
   setPortrait: (dataUrl: string | null) => void;
 
-  logHealth: (day: string, patch: Partial<HealthDay>) => void;
+  logHealth: (day: string, patch: Partial<Omit<HealthDay, 'byType'>>) => void;
   addHealth: (day: string, field: 'workoutMin' | 'alcohol', delta: number) => void;
+  // minutes of one kind of activity (negative undoes); the day's total follows
+  addActivity: (day: string, typeId: string, delta: number) => void;
+  addActivityType: (a: { name: string; emoji: string; weeklyMin: number | null }) => string | null;
+  updateActivityType: (id: string, a: { name: string; emoji: string; weeklyMin: number | null }) => string | null;
+  deleteActivityType: (id: string) => void;
 
   addMoney: (e: { kind: MoneyKind; amount: number; category: string; note: string; day?: string }) => string | null;
   updateMoney: (id: string, p: { amount: number; category: string; note: string; day: string }) => string | null;
@@ -80,7 +85,7 @@ function snapshot(s: LifeStore): LifeState {
   return {
     version: 1, name: s.name, createdDay: s.createdDay, targets: s.targets, health: s.health,
     money: s.money, noSpend: s.noSpend, dogs: s.dogs, dogLogs: s.dogLogs, reminders: s.reminders, docs: s.docs,
-    layout: s.layout, trackers: s.trackers, tasks: s.tasks,
+    layout: s.layout, trackers: s.trackers, tasks: s.tasks, activities: s.activities,
     thaiXp: s.thaiXp, xp: s.xp, awarded: s.awarded,
   };
 }
@@ -120,12 +125,28 @@ export function sanitize(raw: unknown): LifeState {
     dogMealsPerDay: Math.max(1, num(t.dogMealsPerDay, DEFAULT_TARGETS.dogMealsPerDay)),
   };
 
+  if (Array.isArray(raw.activities)) {
+    const seenA = new Set<string>();
+    out.activities = [];
+    for (const a of raw.activities.slice(0, 40)) {
+      if (!isObj(a) || typeof a.id !== 'string' || !a.id || a.id.length > 40 || seenA.has(a.id) || typeof a.name !== 'string' || !a.name.trim()) continue;
+      seenA.add(a.id);
+      out.activities.push({ id: a.id, name: a.name.trim().slice(0, 24), emoji: String(a.emoji || '🏃').slice(0, 8),
+        weeklyMin: typeof a.weeklyMin === 'number' && Number.isFinite(a.weeklyMin) && a.weeklyMin > 0 ? Math.min(5000, Math.round(a.weeklyMin)) : null });
+    }
+  }
+
   if (isObj(raw.health)) {
     for (const [day, h] of Object.entries(raw.health)) {
       if (!isValidDay(day) || !isObj(h)) continue;
       const d: HealthDay = {};
       if (typeof h.sleepH === 'number' && h.sleepH >= 0 && h.sleepH <= 24) d.sleepH = h.sleepH;
       if (typeof h.workoutMin === 'number' && h.workoutMin >= 0 && h.workoutMin <= 1440) d.workoutMin = h.workoutMin;
+      if (isObj(h.byType)) {
+        const bt: Record<string, number> = {};
+        for (const [k, v] of Object.entries(h.byType)) if (k.length <= 40 && typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1440) bt[k] = v;
+        if (Object.keys(bt).length) d.byType = bt;
+      }
       if (typeof h.alcohol === 'number' && h.alcohol >= 0 && h.alcohol <= 100) d.alcohol = h.alcohol;
       if (typeof h.weightKg === 'number' && h.weightKg > 0 && h.weightKg < 700) d.weightKg = h.weightKg;
       if (typeof h.mood === 'number' && h.mood >= 1 && h.mood <= 5) d.mood = Math.round(h.mood);
@@ -307,7 +328,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       const cur = get().health[day] ?? {};
       const merged: HealthDay = { ...cur };
       // undefined clears a field; numbers are range-checked
-      for (const [k, v] of Object.entries(patch) as [keyof HealthDay, number | undefined][]) {
+      for (const [k, v] of Object.entries(patch) as [Exclude<keyof HealthDay, 'byType'>, number | undefined][]) {
         if (v === undefined || !Number.isFinite(v)) { delete merged[k]; continue; }
         merged[k] = k === 'sleepH' ? clampNum(v, 0, 24)
           : k === 'workoutMin' ? clampNum(v, 0, 1440)
@@ -315,7 +336,7 @@ export const useLifeStore = create<LifeStore>((set, get) => {
           : k === 'weightKg' ? clampNum(v, 1, 700)
           : clampNum(Math.round(v), 1, 5);
       }
-      const keys = Object.keys(patch) as (keyof HealthDay)[];
+      const keys = Object.keys(patch) as Exclude<keyof HealthDay, 'byType'>[];
       // Drinks are logged honestly, never rewarded: alcohol earns no XP.
       const firstField = keys.find(k => k !== 'alcohol' && patch[k] !== undefined && cur[k] === undefined);
       const modOf: Record<string, string> = { sleepH: 'sleep', workoutMin: 'move', mood: 'mood', weightKg: 'weight' };
@@ -328,6 +349,47 @@ export const useLifeStore = create<LifeStore>((set, get) => {
     addHealth: (day, field, delta) => {
       const cur = get().health[day]?.[field] ?? 0;
       get().logHealth(day, { [field]: Math.max(0, cur + delta) });
+    },
+
+    addActivity: (day, typeId, delta) => {
+      if (!isValidDay(day) || !get().activities.some(a => a.id === typeId) || !Number.isFinite(delta)) return;
+      const cur = get().health[day] ?? {};
+      const oldV = cur.byType?.[typeId] ?? 0;
+      const newV = clampNum(oldV + delta, 0, 1440);
+      const diff = newV - oldV;
+      if (diff === 0) return;
+      get().logHealth(day, { workoutMin: Math.max(0, (cur.workoutMin ?? 0) + diff) });
+      const byType = { ...(cur.byType ?? {}) };
+      if (newV > 0) byType[typeId] = newV; else delete byType[typeId];
+      const h = { ...(get().health[day] ?? {}) };
+      if (Object.keys(byType).length) h.byType = byType; else delete h.byType;
+      commit({ health: { ...get().health, [day]: h } });
+    },
+
+    addActivityType: a => {
+      const name = a.name.trim();
+      if (!name) return 'Give the activity a name.';
+      if (get().activities.length >= 30) return 'That is plenty of activity types.';
+      if (get().activities.some(x => x.name.toLowerCase() === name.toLowerCase())) return 'You already have one with that name.';
+      if (a.weeklyMin !== null && !(a.weeklyMin > 0 && a.weeklyMin <= 5000)) return 'A weekly goal should be 1–5000 minutes (or leave it empty).';
+      commit({ activities: [...get().activities, { id: uid(), name: name.slice(0, 24), emoji: (a.emoji || '🏃').slice(0, 8), weeklyMin: a.weeklyMin === null ? null : Math.round(a.weeklyMin) }] });
+      return null;
+    },
+    updateActivityType: (id, a) => {
+      const name = a.name.trim();
+      if (!name) return 'Give the activity a name.';
+      if (get().activities.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return 'You already have one with that name.';
+      if (a.weeklyMin !== null && !(a.weeklyMin > 0 && a.weeklyMin <= 5000)) return 'A weekly goal should be 1–5000 minutes (or leave it empty).';
+      commit({ activities: get().activities.map(x => (x.id !== id ? x : { ...x, name: name.slice(0, 24), emoji: (a.emoji || x.emoji).slice(0, 8), weeklyMin: a.weeklyMin === null ? null : Math.round(a.weeklyMin) })) });
+      return null;
+    },
+    // Past minutes stay in the day totals; only the label for that type goes.
+    deleteActivityType: id => {
+      const health: Record<string, HealthDay> = {};
+      for (const [d, h] of Object.entries(get().health)) {
+        if (h.byType && id in h.byType) { const bt = { ...h.byType }; delete bt[id]; const n = { ...h }; if (Object.keys(bt).length) n.byType = bt; else delete n.byType; health[d] = n; } else health[d] = h;
+      }
+      commit({ activities: get().activities.filter(x => x.id !== id), health });
     },
 
     addMoney: ({ kind, amount, category, note, day }) => {

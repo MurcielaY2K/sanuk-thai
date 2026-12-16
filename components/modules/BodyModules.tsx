@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
-import { Btn, Field, Stepper, BarChart, Empty, ErrorText, Bar, parseNum } from '../life/ui';
+import { Btn, Chip, Field, Stepper, BarChart, Empty, ErrorText, Bar, parseNum } from '../life/ui';
 import { DayNav, SubTitle, useViewDay, weekLabel, mstyles as m, Accent } from './shared';
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
-import { addDays, eachDay, dailyMoveTarget, fmt1, HEAVY_DAY_DRINKS } from '../../lib/life';
+import { addDays, eachDay, dailyMoveTarget, activityWeekMin, fmt1, HEAVY_DAY_DRINKS } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 
 const MOODS = ['😞', '😕', '😐', '🙂', '😄'];
@@ -62,14 +62,68 @@ export function SleepModule({ accent }: { accent: Accent }) {
 }
 
 // ── Activity ────────────────────────────────────────────────────────────────
+const ACT_EMOJIS = ['🚶', '🏃', '🏋️', '⚽', '🚴', '🏊', '🧘', '🥊', '🧗', '🎾', '🏸', '🛹', '💃', '🥾'];
+
+function ActivityTypeEditor({ accent }: { accent: Accent }) {
+  const { life } = useLife();
+  const { addActivityType, updateActivityType, deleteActivityType } = useLifeStore.getState();
+  const [editing, setEditing] = useState<string | 'new' | null>(null);
+  const [name, setName] = useState('');
+  const [emoji, setEmoji] = useState('🏃');
+  const [goal, setGoal] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const open = (id: string | 'new') => {
+    const a = life.activities.find(x => x.id === id);
+    setEditing(id); setName(a?.name ?? ''); setEmoji(a?.emoji ?? '🏃'); setGoal(a?.weeklyMin ? String(a.weeklyMin) : ''); setErr(null); setConfirm(false);
+  };
+  const save = () => {
+    const n = goal.trim() === '' ? null : parseNum(goal);
+    if (n !== null && Number.isNaN(n)) return setErr('Use a plain number for the weekly goal, or leave it empty.');
+    const e = editing === 'new' ? addActivityType({ name, emoji, weeklyMin: n }) : updateActivityType(editing as string, { name, emoji, weeklyMin: n });
+    setErr(e);
+    if (!e) setEditing(null);
+  };
+  return (
+    <View style={m.stack}>
+      <SubTitle>YOUR TYPES OF ACTIVITY</SubTitle>
+      <View style={m.chips}>
+        {life.activities.map(a => (
+          <Btn key={a.id} small ghost label={`${a.emoji} ${a.name} ✎`} accessibilityLabel={`Edit activity ${a.name}`} onPress={() => open(a.id)} />
+        ))}
+        <Btn small label="+ NEW TYPE" accessibilityLabel="Add an activity type" color={accent.color} onPress={() => open('new')} />
+      </View>
+      {editing !== null && (
+        <View style={[m.stack, { borderWidth: 2, borderColor: accent.color, borderRadius: 14, padding: 12 }]}>
+          <Field label="NAME" value={name} onChangeText={setName} maxLength={24} placeholder="e.g. Muay Thai, Padel, Swimming" />
+          <View style={m.chips}>{ACT_EMOJIS.map(e => <Chip key={e} label={e} active={emoji === e} color={accent.color} onPress={() => setEmoji(e)} />)}</View>
+          <Field label="WEEKLY GOAL (OPTIONAL)" value={goal} onChangeText={setGoal} numeric suffix="min" placeholder="e.g. 90" />
+          <ErrorText>{err}</ErrorText>
+          <View style={m.chips}>
+            <Btn small label="SAVE" accessibilityLabel="Save activity type" color={accent.color} onPress={save} />
+            <Btn small ghost label="CANCEL" accessibilityLabel="Cancel activity edit" onPress={() => setEditing(null)} />
+            {editing !== 'new' && !confirm && <Btn small ghost label="DELETE" accessibilityLabel="Delete activity type" onPress={() => setConfirm(true)} />}
+            {editing !== 'new' && confirm && <Btn small label="YES, DELETE" accessibilityLabel="Confirm delete activity type" color={Colors.wrong} onPress={() => { deleteActivityType(editing as string); setEditing(null); }} />}
+          </View>
+          {confirm && <Text style={m.dim}>The minutes you already logged stay in your daily totals; only this label goes.</Text>}
+        </View>
+      )}
+    </View>
+  );
+}
+
 export function MoveModule({ accent }: { accent: Accent }) {
   const { life, today } = useLife();
   const { day } = useViewDay();
-  const { addHealth, setTargets } = useLifeStore.getState();
+  const { addActivity, setTargets } = useLifeStore.getState();
   const h = life.health[day] ?? {};
   const t = life.targets;
   const week = eachDay(addDays(today, -6), today);
   const weekMin = week.reduce((n, d) => n + (life.health[d]?.workoutMin ?? 0), 0);
+  const [sel, setSel] = useState<string | null>(null);
+  const active = life.activities.find(a => a.id === sel) ?? life.activities[0] ?? null;
+  const typed = Object.values(h.byType ?? {}).reduce((n, v) => n + v, 0);
+  const untyped = Math.max(0, (h.workoutMin ?? 0) - typed);
   return (
     <View style={m.stack}>
       <DayNav accent={accent} />
@@ -78,13 +132,38 @@ export function MoveModule({ accent }: { accent: Accent }) {
         <Text style={m.dim}>min that day · {weekMin} in the last 7 days · goal {dailyMoveTarget(t)}/day</Text>
       </View>
       <Bar pct={(h.workoutMin ?? 0) / dailyMoveTarget(t)} color={accent.color} height={10} />
-      <View style={m.chips}>
-        {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes`} color={accent.color} onPress={() => addHealth(day, 'workoutMin', n)} />)}
-        <Btn small ghost label="UNDO 10" accessibilityLabel="Remove 10 minutes" onPress={() => addHealth(day, 'workoutMin', -10)} />
-      </View>
+      {active ? (
+        <>
+          <SubTitle>WHAT DID YOU DO?</SubTitle>
+          <View style={m.chips}>
+            {life.activities.map(a => (
+              <Chip key={a.id} label={`${a.emoji} ${a.name}${h.byType?.[a.id] ? ' · ' + h.byType[a.id] : ''}`} active={a.id === active.id} color={accent.color} onPress={() => setSel(a.id)} />
+            ))}
+          </View>
+          <View style={m.chips}>
+            {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes of ${active.name}`} color={accent.color} onPress={() => addActivity(day, active.id, n)} />)}
+            <Btn small ghost label="UNDO 10" accessibilityLabel={`Remove 10 minutes of ${active.name}`} onPress={() => addActivity(day, active.id, -10)} />
+          </View>
+          {untyped > 0 && <Text style={m.dim}>{untyped} min of that day has no type (logged before types existed).</Text>}
+        </>
+      ) : <Text style={m.dim}>Add a type of activity below to start logging.</Text>}
+      <SubTitle>THIS WEEK, BY TYPE</SubTitle>
+      {life.activities.map(a => {
+        const wk = activityWeekMin(life, a.id, today);
+        return (
+          <View key={a.id} style={{ gap: 4 }}>
+            <View style={m.row}>
+              <Text style={[m.strong, { flex: 1 }]}>{a.emoji} {a.name}</Text>
+              <Text style={m.dim}>{wk}{a.weeklyMin ? ` / ${a.weeklyMin}` : ''} min</Text>
+            </View>
+            {a.weeklyMin ? <Bar pct={wk / a.weeklyMin} color={accent.color} height={6} /> : null}
+          </View>
+        );
+      })}
       <SubTitle>ACTIVE MINUTES, LAST 7 DAYS</SubTitle>
       <BarChart color={Colors.ember} goal={dailyMoveTarget(t)} unit="min" data={week.map(d => ({ label: weekLabel(d), value: life.health[d]?.workoutMin ?? null, highlight: d === today }))} />
-      <TargetRow label="ACTIVE MINUTES / WEEK" suffix="min" value={String(t.workoutMinPerWeek)} accent={accent}
+      <ActivityTypeEditor accent={accent} />
+      <TargetRow label="ALL ACTIVITY / WEEK" suffix="min" value={String(t.workoutMinPerWeek)} accent={accent}
         validate={n => (n === null || n < 10 || n > 2000 ? 'Weekly activity should be 10–2000 minutes.' : null)} onSave={n => setTargets({ workoutMinPerWeek: Math.round(n!) })} />
     </View>
   );

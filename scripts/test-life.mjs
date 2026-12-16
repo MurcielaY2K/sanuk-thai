@@ -314,8 +314,18 @@ t('XP totals and levels', () => {
 
 t('levels', () => {
   assert.equal(L.levelOf(0), 1); assert.equal(L.levelOf(99), 1); assert.equal(L.levelOf(100), 2);
-  assert.equal(L.levelProgress(150), 0.5);
-  assert.equal(L.overallLevel(399), 1); assert.equal(L.overallLevel(400), 2);
+  // exponential: each level costs 30% more than the last (100, 130, 169, 220, 286 …)
+  assert.equal(L.xpForLevel(2), 100); assert.equal(L.xpForLevel(3), 230); assert.equal(L.xpForLevel(5), 619);
+  assert.equal(L.levelOf(229), 2); assert.equal(L.levelOf(230), 3); assert.equal(L.levelOf(618), 4); assert.equal(L.levelOf(619), 5);
+  assert.ok(Math.abs(L.levelProgress(150) - 50 / 130) < 1e-9);
+  assert.ok(L.xpForLevel(11) - L.xpForLevel(10) > 10 * (L.xpForLevel(2) - L.xpForLevel(1)), 'level 10→11 costs far more than 1→2');
+  assert.equal(L.overallLevel(399), 1); assert.equal(L.overallLevel(400), 2); assert.equal(L.overallLevel(919), 2); assert.equal(L.overallLevel(920), 3);
+  { let prev = 1; for (let x = 0; x < 200000; x += 37) { const lv = L.levelOf(x); assert.ok(lv >= prev); prev = lv; const p = L.levelProgress(x); assert.ok(p >= 0 && p < 1); } }
+  // activity types
+  assert.deepEqual(L.DEFAULT_ACTIVITIES.map(a => a.id), ['walk', 'run', 'gym', 'sport']);
+  assert.equal(L.emptyState().activities.length, 4);
+  { const s0 = L.emptyState('2026-03-10'); s0.health['2026-03-09'] = { workoutMin: 40, byType: { run: 25, gym: 15 } }; s0.health['2026-03-10'] = { workoutMin: 30, byType: { run: 30 } }; s0.health['2026-02-20'] = { byType: { run: 99 } };
+    assert.equal(L.activityWeekMin(s0, 'run', '2026-03-10'), 55); assert.equal(L.activityWeekMin(s0, 'gym', '2026-03-10'), 15); assert.equal(L.activityWeekMin(s0, 'swim', '2026-03-10'), 0); }
   assert.equal(L.levelOf(-5), 1);
 });
 

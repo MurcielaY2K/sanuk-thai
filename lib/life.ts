@@ -90,11 +90,24 @@ export const DEFAULT_TARGETS: Targets = {
 
 export interface HealthDay {
   sleepH?: number;
-  workoutMin?: number;
+  workoutMin?: number;         // total active minutes that day (the sum of byType plus anything logged without a type)
+  byType?: Record<string, number>;   // minutes per activity type id
   alcohol?: number;            // standard drinks (10 g pure alcohol each); a day with none logged counts as alcohol-free
   weightKg?: number;
   mood?: number;               // 1–5
 }
+
+// The kinds of activity you do, yours to edit. Each may carry its own weekly goal.
+export interface ActivityType { id: string; name: string; emoji: string; weeklyMin: number | null }
+export const DEFAULT_ACTIVITIES: ActivityType[] = [
+  { id: 'walk', name: 'Walking', emoji: '🚶', weeklyMin: null },
+  { id: 'run', name: 'Running', emoji: '🏃', weeklyMin: null },
+  { id: 'gym', name: 'Gym', emoji: '🏋️', weeklyMin: null },
+  { id: 'sport', name: 'Sport', emoji: '⚽', weeklyMin: null },
+];
+// Minutes of one type over the last 7 days.
+export const activityWeekMin = (s: Pick<LifeState, 'health'>, typeId: string, today: string) =>
+  eachDay(addDays(today, -6), today).reduce((n, d) => n + (s.health[d]?.byType?.[typeId] ?? 0), 0);
 
 export type MoneyKind = 'expense' | 'income' | 'saving';
 export interface MoneyEntry {
@@ -184,6 +197,7 @@ export interface LifeState {
   layout: Record<string, ModuleCfg>;       // where each module lives and what it is called
   trackers: Tracker[];
   tasks: Task[];
+  activities: ActivityType[];
   thaiXp: Record<string, number>;          // Thai XP earned per day
   xp: Record<string, number>;              // XP per module (Thai study's XP is the lesson XP itself) and 'task:<attr>'
   awarded: Record<string, true>;           // one-time XP awards already given
@@ -205,6 +219,7 @@ export function emptyState(today: string = dayKey()): LifeState {
     layout: {},
     trackers: [],
     tasks: [],
+    activities: DEFAULT_ACTIVITIES.map(a => ({ ...a })),
     thaiXp: {},
     xp: {},
     awarded: {},
@@ -643,13 +658,23 @@ export function tasksScoreAt(s: LifeState, attr: AttrId, asOf: string): number |
 }
 
 // ── Levels ──────────────────────────────────────────────────────────────────
-export const XP_PER_LEVEL = 100;
-export const levelOf = (xp: number) => Math.floor(Math.max(0, xp) / XP_PER_LEVEL) + 1;
-export const levelProgress = (xp: number) => (Math.max(0, xp) % XP_PER_LEVEL) / XP_PER_LEVEL;
-
-// Overall level grows slower than any single attribute: 400 XP per level.
-export const overallLevel = (total: number) => Math.floor(Math.max(0, total) / 400) + 1;
-export const overallProgress = (total: number) => (Math.max(0, total) % 400) / 400;
+// Each level costs 30% more XP than the one before: level 2 at 100 XP, level 3
+// at 230, level 5 at 619, level 10 at 2,619 … so early progress is quick and
+// the high levels mean something. Overall level uses the same curve at 4×.
+export const LEVEL_BASE_XP = 100;
+export const LEVEL_GROWTH = 1.3;
+const levelCost = (level: number, base: number) => Math.round(base * Math.pow(LEVEL_GROWTH, level - 1));
+function curve(xp: number, base: number) {
+  let level = 1, floor = 0, cost = levelCost(1, base);
+  const x = Math.max(0, xp);
+  while (x >= floor + cost && level < 200) { floor += cost; level++; cost = levelCost(level, base); }
+  return { level, floor, cost, pct: (x - floor) / cost };
+}
+export const levelOf = (xp: number) => curve(xp, LEVEL_BASE_XP).level;
+export const levelProgress = (xp: number) => curve(xp, LEVEL_BASE_XP).pct;
+export const xpForLevel = (level: number, base = LEVEL_BASE_XP) => { let t = 0; for (let l = 1; l < level; l++) t += levelCost(l, base); return t; };
+export const overallLevel = (total: number) => curve(total, LEVEL_BASE_XP * 4).level;
+export const overallProgress = (total: number) => curve(total, LEVEL_BASE_XP * 4).pct;
 
 // ── The seven attributes, scored ────────────────────────────────────────────
 export interface AttrSummary {

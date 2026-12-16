@@ -17,7 +17,7 @@ import PixelSprite from '../PixelSprite';
 import SpiritHero from '../SpiritHero';
 import { SPRITES, type SpriteName } from '../../data/sprites';
 import { Conversation, conversationsForWorld, conversationKey } from '../../data/conversations';
-import { conversationState, lessonsUntilUnlock, ConversationState } from '../../lib/conversations';
+import { conversationState, lessonsUntilUnlock, xpToUnlock, ConversationState } from '../../lib/conversations';
 
 // Each world gets a pixel-art guardian in its header.
 const WORLD_SPRITE: Record<string, SpriteName> = {
@@ -174,8 +174,8 @@ function LessonNode({
 
 // A real-life dialogue attached to a world: sits under the world header and
 // opens once a few of that world's lessons are done.
-function ConversationCard({ conv, state, stars, toGo, onPress }: {
-  conv: Conversation; state: ConversationState; stars: number; toGo: number; onPress: () => void;
+function ConversationCard({ conv, state, stars, toGo, xpNeed, xpHave, onPress }: {
+  conv: Conversation; state: ConversationState; stars: number; toGo: number; xpNeed: number; xpHave: number; onPress: () => void;
 }) {
   const locked = state === 'locked';
   const premLocked = state === 'premium-locked';
@@ -183,7 +183,7 @@ function ConversationCard({ conv, state, stars, toGo, onPress }: {
   const status = done ? `Completed, ${stars} of 3 stars`
     : state === 'available' ? 'Ready to start'
     : premLocked ? 'Premium — tap to unlock'
-    : `Locked — finish ${toGo} more lesson${toGo === 1 ? '' : 's'} in this world`;
+    : `Locked — finish ${toGo} more lesson${toGo === 1 ? '' : 's'} in this world, or reach ${xpNeed} XP (you have ${xpHave})`;
   return (
     <TouchableOpacity
       accessibilityRole="button"
@@ -210,7 +210,7 @@ function ConversationCard({ conv, state, stars, toGo, onPress }: {
           {done ? '★'.repeat(stars) + '☆'.repeat(3 - stars) + '  ·  tap to replay'
             : state === 'available' ? `Talk with ${conv.npc}`
             : premLocked ? 'Premium'
-            : `Finish ${toGo} more lesson${toGo === 1 ? '' : 's'} to unlock`}
+            : `Finish ${toGo} more lesson${toGo === 1 ? '' : 's'} or reach ${xpNeed} XP`}
         </Text>
       </View>
       {state === 'available' && (
@@ -393,7 +393,7 @@ export default function LearnTab() {
               <React.Fragment key={`h-${item.world.id}`}>
                 <WorldHeader world={item.world} done={done} stars={starSum} />
                 {convs.map(conv => {
-                  const cs = conversationState(conv, lessonProgress, isPremium);
+                  const cs = conversationState(conv, lessonProgress, isPremium, xp);
                   return (
                     <ConversationCard
                       key={conv.id}
@@ -401,6 +401,8 @@ export default function LearnTab() {
                       state={cs}
                       stars={lessonStars[conversationKey(conv.id)] ?? 0}
                       toGo={lessonsUntilUnlock(conv, lessonProgress)}
+                      xpNeed={xpToUnlock(conv)}
+                      xpHave={xp}
                       onPress={() => {
                         if (cs === 'premium-locked') setPremiumVisible(true);
                         else if (cs !== 'locked') router.push(`/conversation?id=${conv.id}`);
