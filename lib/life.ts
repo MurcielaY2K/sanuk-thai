@@ -330,9 +330,9 @@ export function budgetScore(spent: number, budget: number, today: string): numbe
   return round(100 * clamp01(1 - (spent - allowed) / room));
 }
 
-const dogWalks = (s: LifeState, dogId: string, day: string) =>
+export const dogWalks = (s: LifeState, dogId: string, day: string) =>
   s.dogLogs.filter(l => l.dogId === dogId && l.day === day && l.kind === 'walk').length;
-const dogMeals = (s: LifeState, dogId: string, day: string) =>
+export const dogMeals = (s: LifeState, dogId: string, day: string) =>
   s.dogLogs.filter(l => l.dogId === dogId && l.day === day && l.kind === 'feed').length;
 
 export const fmtMoney = (n: number) =>
@@ -642,6 +642,22 @@ export function questsForDay(s: LifeState, day: string): Quest[] {
   }
   return q;
 }
+
+// The order things are done in through a day: morning body, dogs, your own tasks,
+// numbers, study, and money last. Stable within each step.
+export function questRank(q: Quest): number {
+  const id = q.id;
+  if (id === 'sleep') return 10;
+  if (id.startsWith('act:')) return 20;
+  if (id === 'walks') return 30;
+  if (id === 'meals') return 35;
+  if (id.startsWith('task:')) return 50;
+  if (id.startsWith('t:')) return 60;
+  if (id === 'thai') return 70;
+  if (id === 'money') return 90;
+  return 80;
+}
+export const orderedQuests = (qs: Quest[]) => qs.map((q, i) => [q, i] as const).sort((a, b) => questRank(a[0]) - questRank(b[0]) || a[1] - b[1]).map(x => x[0]);
 
 // A day "counts" for the streak when at least half its quests are done.
 export function dayCounts(s: LifeState, day: string): boolean {

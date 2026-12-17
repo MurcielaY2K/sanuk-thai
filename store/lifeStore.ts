@@ -4,7 +4,7 @@ import { StorageKeys } from '../constants/storageKeys';
 import {
   LifeState, ActivityUnit, emptyState, DEFAULT_TARGETS, Targets, HealthDay, MoneyEntry, MoneyKind,
   Dog, DogLog, DogLogKind, Reminder, DocItem, DocKind, AttrId, Tracker, Task, ModuleCfg, isAttrId, isBuiltin,
-  moveToAttr, reorderModule, dayKey, isValidDay, nextDue, uid, daysBetween,
+  moveToAttr, reorderModule, questsForDay, activityRatio, dogWalks, dogMeals, dayKey, isValidDay, nextDue, uid, daysBetween,
 } from '../lib/life';
 import { putImage, deleteImage, imageKeys } from '../lib/imageStore';
 
@@ -69,6 +69,8 @@ interface LifeStore extends LifeState {
   renameTask: (id: string, title: string, repeat?: boolean) => string | null;
   deleteTask: (id: string) => void;
   toggleTask: (id: string, day?: string) => void;
+  // one tap on a to-do from the dashboard; false = this one can't be ticked here (open its page instead)
+  quickQuest: (questId: string, day?: string) => boolean;
 
   logDog: (dogIds: string[], kind: DogLogKind, extra?: { minutes?: number; value?: number; note?: string }, day?: string) => void;
   deleteDogLog: (id: string) => void;
@@ -597,6 +599,45 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       const age = daysBetween(day, dayKey());
       commit({ tasks: get().tasks.map(k => (k.id === id ? { ...k, done } : k)) },
         on && age >= 0 && age <= 1 ? { mod: `task:${task.attr}`, key: `tk:${id}:${day}`, amount: 5 } : undefined);
+    },
+
+    quickQuest: (questId, onDay) => {
+      const day = onDay && isValidDay(onDay) ? onDay : dayKey();
+      const snap = snapshot(get());
+      const q = questsForDay(snap, day).find(x => x.id === questId);
+      if (!q) return false;
+      const g = get();
+      if (q.taskId) { g.toggleTask(q.taskId, day); return true; }
+      if (questId === 'sleep') { g.logHealth(day, { sleepH: q.done ? undefined : snap.targets.sleepHours }); return true; }
+      if (questId.startsWith('act:')) {
+        const a = snap.activities.find(x => x.id === questId.slice(4));
+        if (!a) return false;
+        const cur = snap.health[day]?.byType?.[a.id] ?? 0;
+        if (q.done) g.addActivity(day, a.id, -cur);
+        else g.addActivity(day, a.id, (a.goal ?? (a.unit === 'min' ? 10 : 20)) - cur);
+        return true;
+      }
+      if (questId === 'walks' || questId === 'meals') {
+        const kind = questId === 'walks' ? 'walk' : 'feed';
+        const need = questId === 'walks' ? snap.targets.dogWalksPerDay : snap.targets.dogMealsPerDay;
+        const count = (id: string) => (questId === 'walks' ? dogWalks(snap, id, day) : dogMeals(snap, id, day));
+        if (!q.done) { g.logDog(snap.dogs.filter(d => count(d.id) < need).map(d => d.id), kind, undefined, day); return true; }
+        // ticking a finished one takes the last entry of the day back off each dog
+        const drop = new Set<string>();
+        for (const d of snap.dogs) { const last = snap.dogLogs.filter(l => l.dogId === d.id && l.day === day && l.kind === kind).sort((a, b) => b.ts - a.ts)[0]; if (last) drop.add(last.id); }
+        commit({ dogLogs: get().dogLogs.filter(l => !drop.has(l.id)) });
+        return true;
+      }
+      if (questId === 'money') {
+        if (snap.money.some(e => e.day === day)) return true;     // entries exist; nothing to untick here
+        g.setNoSpend(day, !snap.noSpend[day]); return true;
+      }
+      if (questId.startsWith('t:')) {
+        const tr = snap.trackers.find(x => x.id === questId.slice(2));
+        if (!tr) return false;
+        g.logTracker(tr.id, day, q.done ? null : tr.target); return true;
+      }
+      return false;
     },
 
     logDog: (dogIds, kind, extra, onDay) => {

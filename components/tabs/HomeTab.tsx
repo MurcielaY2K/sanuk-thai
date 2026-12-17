@@ -8,9 +8,11 @@ import type { HeroStat } from '../hero3d/HeroScene';
 import { useLife } from '../../lib/useLife';
 import { useLifeStore } from '../../store/lifeStore';
 import { pickPortrait } from '../../lib/photo';
-import { ATTRS, ATTR_BY_ID, AttrId, daysBetween, docNotices } from '../../lib/life';
+import { ATTRS, ATTR_BY_ID, AttrId, daysBetween, docNotices, orderedQuests } from '../../lib/life';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/typography';
+
+let lastView: 'today' | 'status' = 'today';   // remembered while you move between tabs
 
 export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
   const { width } = useWindowDimensions();
@@ -18,6 +20,8 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
   const heroH = Math.round(heroW * 1.1);
   const { life, today, attrs, quests, streak, level, levelPct, totalXp, score } = useLife();
   const st = useLifeStore.getState();
+  const [view, setViewState] = useState<'today' | 'status'>(lastView);
+  const setView = (v: 'today' | 'status') => { lastView = v; setViewState(v); };
   const [photoErr, setPhotoErr] = useState<string | null>(null);
   const [picked, setPicked] = useState<AttrId | null>(null);
   const [newTask, setNewTask] = useState('');
@@ -57,11 +61,15 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
     setTaskErr(e);
     if (!e) setNewTask('');
   };
-  const groups = ATTRS.map(a => ({ a, qs: quests.filter(q => q.attr === a.id) })).filter(g => g.qs.length);
+  const list = orderedQuests(quests);
+  const tick = (q: (typeof quests)[number]) => {
+    if (st.quickQuest(q.id)) return;
+    if (q.id === 'thai') router.push('/thai'); else onGo(q.attr);
+  };
 
   return (
     <Screen
-      title="Status"
+      title={view === 'today' ? 'Today' : 'Status'}
       subtitle={life.name ? `${life.name} · day ${daysBetween(life.createdDay, today) + 1}` : `Day ${daysBetween(life.createdDay, today) + 1} · your life, levelled up`}
       right={
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="Settings" onPress={() => router.push('/settings')} style={s.gear} activeOpacity={0.7}>
@@ -69,6 +77,75 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
         </TouchableOpacity>
       }
     >
+      <View style={s.seg} accessibilityRole="tablist">
+        {(['today', 'status'] as const).map(v => (
+          <TouchableOpacity key={v} accessibilityRole="tab" accessibilityLabel={v === 'today' ? 'Today checklist' : 'Status ring'} accessibilityState={{ selected: view === v }} aria-selected={view === v}
+            onPress={() => setView(v)} activeOpacity={0.8} style={[s.segBtn, view === v && s.segOn]}>
+            <Text style={[s.segText, view === v && { color: Colors.onBrand }]}>{v === 'today' ? '✓  TODAY' : '◎  STATUS'}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {view === 'today' && (
+        <>
+          <Card>
+            <View style={s.levelRow}>
+              <View style={{ flex: 1, gap: 5 }}>
+                <View style={s.rowBetween}>
+                  <Text style={s.progressBig}>{done}/{quests.length} done</Text>
+                  <Text style={s.small}>LV {level} · {totalXp.toLocaleString()} XP</Text>
+                </View>
+                <Bar pct={quests.length ? done / quests.length : 0} color={Colors.ember} height={12} />
+              </View>
+              <View style={s.streak} accessibilityLabel={`${streak} day streak`}><Text style={s.streakText}>🔥 {streak}</Text></View>
+            </View>
+          </Card>
+
+          {notices.length > 0 && (
+            <Card color={Colors.wrongBg} style={{ borderColor: Colors.wrong, gap: 0, paddingVertical: 4 }}>
+              {notices.map((n, i) => (
+                <TouchableOpacity key={n.id} accessibilityRole="button" accessibilityLabel={`${n.text}. Open`} onPress={() => router.push(`/dog?id=${n.owner}`)} activeOpacity={0.7} style={[s.notice, i > 0 && s.divider]}>
+                  <Text style={s.noticeText}>{n.level === 'expired' ? '⛔' : '⚠️'}  {n.text}</Text>
+                  <Text style={s.noticeGo}>›</Text>
+                </TouchableOpacity>
+              ))}
+            </Card>
+          )}
+
+          <Card style={{ gap: 0, paddingVertical: 4 }}>
+            {list.length === 0 && <Text style={[s.small, { paddingVertical: 12 }]}>Nothing yet. Add a task below, or open an attribute to set things up.</Text>}
+            {list.map((q, i) => {
+              const a = ATTR_BY_ID[q.attr];
+              return (
+                <View key={q.id} style={[s.quest, i > 0 && s.divider]}>
+                  <TouchableOpacity
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`${q.title}. ${q.done ? 'Done' : 'Not done'}${q.taskId ? '' : `. ${q.progress}`}`}
+                    accessibilityState={{ checked: q.done }}
+                    aria-checked={q.done}
+                    onPress={() => tick(q)}
+                    activeOpacity={0.7}
+                    style={s.questHit}
+                  >
+                    <View style={[s.check, q.done && { backgroundColor: a.color, borderColor: Colors.borderStrong }]}>
+                      {q.done && <Text style={s.checkMark}>✓</Text>}
+                    </View>
+                    <Text style={[s.questTitle, q.done && s.questDone]} numberOfLines={2}>{q.title}</Text>
+                    {!q.taskId && <Text style={s.questProgress}>{q.progress}</Text>}
+                    <Text style={[s.dot, { color: a.color }]} accessibilityLabel={a.label}>{a.emoji}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open ${a.label}`} onPress={() => onGo(q.attr)} activeOpacity={0.7} style={s.openBtn}>
+                    <Text style={s.noticeGo}>›</Text>
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+          </Card>
+          <Text style={[s.small, { textAlign: 'center' }]}>One tap ticks it (sleep, exercises, walks and meals use your usual amounts). Tap › to open the details. A day counts for your streak at half done.</Text>
+        </>
+      )}
+
+      {view === 'status' && (<>
       <View style={[s.hero, Platform.OS === 'web' ? { boxShadow: `0 3px 0 0 ${Colors.borderStrong}` } as any : {}]}>
         <Hero3D
           width={heroW - 4}
@@ -127,60 +204,9 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
         </View>
       </Card>
 
-      {notices.length > 0 && (
-        <Card color={Colors.wrongBg} style={{ borderColor: Colors.wrong, gap: 0, paddingVertical: 4 }}>
-          {notices.map((n, i) => (
-            <TouchableOpacity
-              key={n.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${n.text}. Open`}
-              onPress={() => router.push(`/dog?id=${n.owner}`)}
-              activeOpacity={0.7}
-              style={[s.notice, i > 0 && s.divider]}
-            >
-              <Text style={s.noticeText}>{n.level === 'expired' ? '⛔' : '⚠️'}  {n.text}</Text>
-              <Text style={s.noticeGo}>›</Text>
-            </TouchableOpacity>
-          ))}
-        </Card>
-      )}
+      </>)}
 
-      <View>
-        <SectionTitle right={<Text style={s.small}>{done}/{quests.length} done</Text>}>TODAY’S TASKS</SectionTitle>
-        <Card style={{ marginTop: 8, gap: 0, paddingVertical: 6 }}>
-          {groups.length === 0 && <Text style={[s.small, { paddingVertical: 10 }]}>Nothing yet. Add a task below.</Text>}
-          {groups.map(({ a, qs }, gi) => (
-            <View key={a.id} style={gi > 0 ? s.divider : undefined}>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open ${a.label}`} onPress={() => onGo(a.id)} activeOpacity={0.7} style={s.groupHead}>
-                <Text style={[s.groupName, { color: a.dark }]}>{a.emoji}  {a.label.toUpperCase()}</Text>
-                <Text style={s.small}>{qs.filter(q => q.done).length}/{qs.length}</Text>
-              </TouchableOpacity>
-              {qs.map(q => (
-                <TouchableOpacity
-                  key={q.id}
-                  accessibilityRole={q.taskId ? 'checkbox' : 'button'}
-                  accessibilityLabel={`${q.title}. ${q.done ? 'Done' : 'Not done'}. ${q.progress}`}
-                  accessibilityState={q.taskId ? { checked: q.done } : undefined}
-                  aria-checked={q.taskId ? q.done : undefined}
-                  onPress={() => (q.taskId ? st.toggleTask(q.taskId) : onGo(a.id))}
-                  activeOpacity={0.7}
-                  style={s.quest}
-                >
-                  <View style={[s.check, q.done && { backgroundColor: a.color, borderColor: Colors.borderStrong }]}>
-                    {q.done && <Text style={s.checkMark}>✓</Text>}
-                  </View>
-                  <Text style={[s.questTitle, q.done && s.questDone]} numberOfLines={2}>{q.title}</Text>
-                  {!q.taskId && <Text style={s.questProgress}>{q.progress}</Text>}
-                </TouchableOpacity>
-              ))}
-            </View>
-          ))}
-        </Card>
-        <Text style={[s.small, { marginTop: 6, textAlign: 'center' }]}>
-          A day counts toward your streak when you finish at least half of these.
-        </Text>
-      </View>
-
+      {view === 'today' && (
       <View>
         <SectionTitle>ADD A TASK</SectionTitle>
         <Card style={{ marginTop: 8 }}>
@@ -195,7 +221,9 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
           <ErrorText>{taskErr}</ErrorText>
         </Card>
       </View>
+      )}
 
+      {view === 'status' && (
       <View>
         <SectionTitle right={<Text style={s.small}>vs the 7 days before</Text>}>PERFORMANCE</SectionTitle>
         <Card style={{ marginTop: 8, gap: 0, paddingVertical: 6 }}>
@@ -222,6 +250,7 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
           })}
         </Card>
       </View>
+      )}
     </Screen>
   );
 }
@@ -249,7 +278,15 @@ const s = StyleSheet.create({
   noticeGo: { color: Colors.textDim, fontSize: 22 },
   groupHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 10, paddingBottom: 2 },
   groupName: { fontSize: 10, fontFamily: Fonts.hud, letterSpacing: 1.5 },
-  quest: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9 },
+  quest: { flexDirection: 'row', alignItems: 'center' },
+  questHit: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingVertical: 8 },
+  openBtn: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dot: { fontSize: 16 },
+  progressBig: { color: Colors.text, fontSize: 18, fontFamily: Fonts.hud },
+  seg: { flexDirection: 'row', gap: 8 },
+  segBtn: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 2, borderColor: Colors.border, backgroundColor: Colors.card, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: Colors.ember, borderColor: Colors.borderStrong },
+  segText: { color: Colors.textDim, fontSize: 12, fontFamily: Fonts.hud, letterSpacing: 1 },
   check: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: Colors.border, alignItems: 'center', justifyContent: 'center' },
   checkMark: { color: Colors.onBrand, fontSize: 14, fontWeight: '800' },
   questTitle: { flex: 1, color: Colors.text, fontSize: 14, fontFamily: Fonts.body, fontWeight: '600' },
