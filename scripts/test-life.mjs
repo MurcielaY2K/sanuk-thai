@@ -321,9 +321,34 @@ t('levels', () => {
   assert.ok(L.xpForLevel(11) - L.xpForLevel(10) > 10 * (L.xpForLevel(2) - L.xpForLevel(1)), 'level 10→11 costs far more than 1→2');
   assert.equal(L.overallLevel(399), 1); assert.equal(L.overallLevel(400), 2); assert.equal(L.overallLevel(919), 2); assert.equal(L.overallLevel(920), 3);
   { let prev = 1; for (let x = 0; x < 200000; x += 37) { const lv = L.levelOf(x); assert.ok(lv >= prev); prev = lv; const p = L.levelProgress(x); assert.ok(p >= 0 && p < 1); } }
+  // decay: missed days cost XP, a run of misses costs more each day, doing something stops it
+  { const T = '2026-03-06'; const ctx = { today: T, masteredWords: 0, thaiXpTotal: 0 };
+    const mk = days => { const s0 = L.emptyState('2026-03-01'); s0.tasks = [{ id: 't1', attr: 'strength', title: 'x', createdDay: '2026-03-01', done: days }]; return s0; };
+    const none = L.attrDecay(L.emptyState('2026-03-01'), 'strength', T);
+    assert.deepEqual(none, { decay: 0, missed: 0, idleDays: 0 }, 'never used = nothing to lose');
+    assert.deepEqual(L.attrDecay(mk(['2026-03-06']), 'strength', T), { decay: 0, missed: 0, idleDays: 0 }, 'first use today = no decay');
+    assert.deepEqual(L.attrDecay(mk(['2026-03-01', '2026-03-02']), 'strength', T), { decay: 30, missed: 3, idleDays: 3 }, '5+10+15 for three days in a row');
+    assert.deepEqual(L.attrDecay(mk(['2026-03-01', '2026-03-02', '2026-03-04']), 'strength', T), { decay: 10, missed: 2, idleDays: 1 }, 'doing something resets the run');
+    assert.equal(L.attrDecay(mk(['2026-03-01', '2026-03-02']), 'charisma', T).decay, 0, 'other attributes are untouched');
+    assert.equal(L.attrDecay(mk(['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05']), 'strength', T).decay, 0, 'nothing missed up to yesterday');
+    // capped step and 30-day window
+    const long = mk(['2026-01-01']); const far = L.attrDecay(long, 'strength', '2026-03-06');
+    assert.equal(far.missed, 30); assert.equal(far.decay, 5 * (1 + 2 + 3 + 4 + 5) + 30 * 25, 'step caps at 30 XP/day');
+    // other sources count as activity
+    const s1 = L.emptyState('2026-03-01'); s1.health['2026-03-01'] = { sleepH: 7 }; s1.health['2026-03-02'] = { byType: { pushups: 50 } }; s1.health['2026-03-03'] = { alcohol: 4 };
+    assert.deepEqual([...L.activeDays(s1, 'strength')].sort(), ['2026-03-01', '2026-03-02'], 'sleep and reps count; drinking does not');
+    const s2 = L.emptyState('2026-03-01'); s2.money.push({ id: 'a', day: '2026-03-02', kind: 'saving', amount: 5, category: '', note: '' }, { id: 'b', day: '2026-03-03', kind: 'expense', amount: 5, category: 'Food', note: '' }); s2.noSpend['2026-03-04'] = true;
+    assert.deepEqual([...L.activeDays(s2, 'finance')].sort(), ['2026-03-02', '2026-03-03', '2026-03-04']);
+    // summary: XP is earned minus decay, floored at 0
+    const s3 = mk(['2026-03-01', '2026-03-02']); s3.xp = { sleep: 100, 'task:strength': 10 };
+    const sm = L.attrSummaries(s3, ctx).find(a => a.attr.id === 'strength');
+    assert.equal(sm.earned, 110); assert.equal(sm.decay, 30); assert.equal(sm.xp, 80); assert.equal(sm.level, 1);
+    s3.xp = { sleep: 10 }; assert.equal(L.attrSummaries(s3, ctx).find(a => a.attr.id === 'strength').xp, 0, 'never negative');
+  }
   // activity types
-  assert.deepEqual(L.DEFAULT_ACTIVITIES.map(a => a.id), ['walk', 'run', 'gym', 'sport']);
-  assert.equal(L.emptyState().activities.length, 4);
+  assert.deepEqual(L.DEFAULT_ACTIVITIES.map(a => a.id), ['walk', 'run', 'gym', 'sport', 'pushups']);
+  assert.equal(L.DEFAULT_ACTIVITIES.find(a => a.id === 'pushups').unit, 'reps');
+  assert.equal(L.emptyState().activities.length, 5);
   { const s0 = L.emptyState('2026-03-10'); s0.health['2026-03-09'] = { workoutMin: 40, byType: { run: 25, gym: 15 } }; s0.health['2026-03-10'] = { workoutMin: 30, byType: { run: 30 } }; s0.health['2026-02-20'] = { byType: { run: 99 } };
     assert.equal(L.activityWeekMin(s0, 'run', '2026-03-10'), 55); assert.equal(L.activityWeekMin(s0, 'gym', '2026-03-10'), 15); assert.equal(L.activityWeekMin(s0, 'swim', '2026-03-10'), 0); }
   assert.equal(L.levelOf(-5), 1);

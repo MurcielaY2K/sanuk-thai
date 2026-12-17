@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../constants/storageKeys';
 import {
-  LifeState, emptyState, DEFAULT_TARGETS, Targets, HealthDay, MoneyEntry, MoneyKind,
+  LifeState, ActivityUnit, emptyState, DEFAULT_TARGETS, Targets, HealthDay, MoneyEntry, MoneyKind,
   Dog, DogLog, DogLogKind, Reminder, DocItem, DocKind, AttrId, Tracker, Task, ModuleCfg, isAttrId, isBuiltin,
   moveToAttr, reorderModule, dayKey, isValidDay, nextDue, uid, daysBetween,
 } from '../lib/life';
@@ -34,8 +34,8 @@ interface LifeStore extends LifeState {
   addHealth: (day: string, field: 'workoutMin' | 'alcohol', delta: number) => void;
   // minutes of one kind of activity (negative undoes); the day's total follows
   addActivity: (day: string, typeId: string, delta: number) => void;
-  addActivityType: (a: { name: string; emoji: string; weeklyMin: number | null }) => string | null;
-  updateActivityType: (id: string, a: { name: string; emoji: string; weeklyMin: number | null }) => string | null;
+  addActivityType: (a: { name: string; emoji: string; unit: ActivityUnit; goal: number | null }) => string | null;
+  updateActivityType: (id: string, a: { name: string; emoji: string; unit: ActivityUnit; goal: number | null }) => string | null;
   deleteActivityType: (id: string) => void;
 
   addMoney: (e: { kind: MoneyKind; amount: number; category: string; note: string; day?: string }) => string | null;
@@ -132,7 +132,8 @@ export function sanitize(raw: unknown): LifeState {
       if (!isObj(a) || typeof a.id !== 'string' || !a.id || a.id.length > 40 || seenA.has(a.id) || typeof a.name !== 'string' || !a.name.trim()) continue;
       seenA.add(a.id);
       out.activities.push({ id: a.id, name: a.name.trim().slice(0, 24), emoji: String(a.emoji || '🏃').slice(0, 8),
-        weeklyMin: typeof a.weeklyMin === 'number' && Number.isFinite(a.weeklyMin) && a.weeklyMin > 0 ? Math.min(5000, Math.round(a.weeklyMin)) : null });
+        unit: a.unit === 'reps' ? 'reps' : 'min',
+        goal: ((g: unknown) => (typeof g === 'number' && Number.isFinite(g) && g > 0 ? Math.min(100000, Math.round(g)) : null))(a.goal ?? a.weeklyMin) });
     }
   }
 
@@ -144,7 +145,7 @@ export function sanitize(raw: unknown): LifeState {
       if (typeof h.workoutMin === 'number' && h.workoutMin >= 0 && h.workoutMin <= 1440) d.workoutMin = h.workoutMin;
       if (isObj(h.byType)) {
         const bt: Record<string, number> = {};
-        for (const [k, v] of Object.entries(h.byType)) if (k.length <= 40 && typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1440) bt[k] = v;
+        for (const [k, v] of Object.entries(h.byType)) if (k.length <= 40 && typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 100000) bt[k] = v;
         if (Object.keys(bt).length) d.byType = bt;
       }
       if (typeof h.alcohol === 'number' && h.alcohol >= 0 && h.alcohol <= 100) d.alcohol = h.alcohol;
@@ -352,18 +353,22 @@ export const useLifeStore = create<LifeStore>((set, get) => {
     },
 
     addActivity: (day, typeId, delta) => {
-      if (!isValidDay(day) || !get().activities.some(a => a.id === typeId) || !Number.isFinite(delta)) return;
+      const type = get().activities.find(a => a.id === typeId);
+      if (!isValidDay(day) || !type || !Number.isFinite(delta)) return;
       const cur = get().health[day] ?? {};
       const oldV = cur.byType?.[typeId] ?? 0;
-      const newV = clampNum(oldV + delta, 0, 1440);
+      const newV = clampNum(Math.round(oldV + delta), 0, type.unit === 'reps' ? 100000 : 1440);
       const diff = newV - oldV;
       if (diff === 0) return;
-      get().logHealth(day, { workoutMin: Math.max(0, (cur.workoutMin ?? 0) + diff) });
+      // Minutes feed the day's active-minutes total (and its XP); reps are counted on their own.
+      if (type.unit === 'min') get().logHealth(day, { workoutMin: Math.max(0, (cur.workoutMin ?? 0) + diff) });
       const byType = { ...(cur.byType ?? {}) };
       if (newV > 0) byType[typeId] = newV; else delete byType[typeId];
       const h = { ...(get().health[day] ?? {}) };
       if (Object.keys(byType).length) h.byType = byType; else delete h.byType;
-      commit({ health: { ...get().health, [day]: h } });
+      const award = type.unit === 'reps' && oldV === 0 && newV > 0 && (() => { const a = daysBetween(day, dayKey()); return a >= 0 && a <= 1; })()
+        ? { mod: 'move', key: `h:reps:${day}`, amount: 10 } : undefined;
+      commit({ health: { ...get().health, [day]: h } }, award);
     },
 
     addActivityType: a => {
@@ -371,16 +376,16 @@ export const useLifeStore = create<LifeStore>((set, get) => {
       if (!name) return 'Give the activity a name.';
       if (get().activities.length >= 30) return 'That is plenty of activity types.';
       if (get().activities.some(x => x.name.toLowerCase() === name.toLowerCase())) return 'You already have one with that name.';
-      if (a.weeklyMin !== null && !(a.weeklyMin > 0 && a.weeklyMin <= 5000)) return 'A weekly goal should be 1–5000 minutes (or leave it empty).';
-      commit({ activities: [...get().activities, { id: uid(), name: name.slice(0, 24), emoji: (a.emoji || '🏃').slice(0, 8), weeklyMin: a.weeklyMin === null ? null : Math.round(a.weeklyMin) }] });
+      if (a.goal !== null && !(a.goal > 0 && a.goal <= 100000)) return 'A weekly goal should be above 0 (or leave it empty).';
+      commit({ activities: [...get().activities, { id: uid(), name: name.slice(0, 24), emoji: (a.emoji || '🏃').slice(0, 8), unit: a.unit === 'reps' ? 'reps' : 'min', goal: a.goal === null ? null : Math.round(a.goal) }] });
       return null;
     },
     updateActivityType: (id, a) => {
       const name = a.name.trim();
       if (!name) return 'Give the activity a name.';
       if (get().activities.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return 'You already have one with that name.';
-      if (a.weeklyMin !== null && !(a.weeklyMin > 0 && a.weeklyMin <= 5000)) return 'A weekly goal should be 1–5000 minutes (or leave it empty).';
-      commit({ activities: get().activities.map(x => (x.id !== id ? x : { ...x, name: name.slice(0, 24), emoji: (a.emoji || x.emoji).slice(0, 8), weeklyMin: a.weeklyMin === null ? null : Math.round(a.weeklyMin) })) });
+      if (a.goal !== null && !(a.goal > 0 && a.goal <= 100000)) return 'A weekly goal should be above 0 (or leave it empty).';
+      commit({ activities: get().activities.map(x => (x.id !== id ? x : { ...x, name: name.slice(0, 24), emoji: (a.emoji || x.emoji).slice(0, 8), unit: a.unit === 'reps' ? 'reps' : 'min', goal: a.goal === null ? null : Math.round(a.goal) })) });
       return null;
     },
     // Past minutes stay in the day totals; only the label for that type goes.

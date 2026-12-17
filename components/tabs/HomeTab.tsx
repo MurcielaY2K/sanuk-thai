@@ -93,6 +93,7 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[s.focusName, { color: fa.dark }]}>{fa.emoji}  {fa.label.toUpperCase()} · LV {focus.level}</Text>
             <Text style={s.focusHint}>{fa.blurb}</Text>
+            {focus.decay > 0 && <Text style={[s.small, { color: Colors.wrong, fontWeight: '700' }]}>⚠ −{focus.decay} XP lost to {focus.missed} missed day{focus.missed === 1 ? '' : 's'}</Text>}
             {focus.trend !== null && (
               <Text style={[s.small, { fontWeight: '700', color: focus.trend > 0 ? Colors.jade : focus.trend < 0 ? Colors.wrong : Colors.textDim }]}>
                 {focus.trend > 0 ? `▲ up ${focus.trend}` : focus.trend < 0 ? `▼ down ${-focus.trend}` : '= unchanged'} on the 7 days before

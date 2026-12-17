@@ -71,16 +71,17 @@ function ActivityTypeEditor({ accent }: { accent: Accent }) {
   const [name, setName] = useState('');
   const [emoji, setEmoji] = useState('🏃');
   const [goal, setGoal] = useState('');
+  const [unit, setUnit] = useState<'min' | 'reps'>('min');
   const [err, setErr] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const open = (id: string | 'new') => {
     const a = life.activities.find(x => x.id === id);
-    setEditing(id); setName(a?.name ?? ''); setEmoji(a?.emoji ?? '🏃'); setGoal(a?.weeklyMin ? String(a.weeklyMin) : ''); setErr(null); setConfirm(false);
+    setEditing(id); setName(a?.name ?? ''); setEmoji(a?.emoji ?? '🏃'); setGoal(a?.goal ? String(a.goal) : ''); setUnit(a?.unit ?? 'min'); setErr(null); setConfirm(false);
   };
   const save = () => {
     const n = goal.trim() === '' ? null : parseNum(goal);
     if (n !== null && Number.isNaN(n)) return setErr('Use a plain number for the weekly goal, or leave it empty.');
-    const e = editing === 'new' ? addActivityType({ name, emoji, weeklyMin: n }) : updateActivityType(editing as string, { name, emoji, weeklyMin: n });
+    const e = editing === 'new' ? addActivityType({ name, emoji, unit, goal: n }) : updateActivityType(editing as string, { name, emoji, unit, goal: n });
     setErr(e);
     if (!e) setEditing(null);
   };
@@ -89,7 +90,7 @@ function ActivityTypeEditor({ accent }: { accent: Accent }) {
       <SubTitle>YOUR TYPES OF ACTIVITY</SubTitle>
       <View style={m.chips}>
         {life.activities.map(a => (
-          <Btn key={a.id} small ghost label={`${a.emoji} ${a.name} ✎`} accessibilityLabel={`Edit activity ${a.name}`} onPress={() => open(a.id)} />
+          <Btn key={a.id} small ghost label={`${a.emoji} ${a.name} · ${a.unit === 'reps' ? 'reps' : 'min'} ✎`} accessibilityLabel={`Edit activity ${a.name}`} onPress={() => open(a.id)} />
         ))}
         <Btn small label="+ NEW TYPE" accessibilityLabel="Add an activity type" color={accent.color} onPress={() => open('new')} />
       </View>
@@ -97,7 +98,13 @@ function ActivityTypeEditor({ accent }: { accent: Accent }) {
         <View style={[m.stack, { borderWidth: 2, borderColor: accent.color, borderRadius: 14, padding: 12 }]}>
           <Field label="NAME" value={name} onChangeText={setName} maxLength={24} placeholder="e.g. Muay Thai, Padel, Swimming" />
           <View style={m.chips}>{ACT_EMOJIS.map(e => <Chip key={e} label={e} active={emoji === e} color={accent.color} onPress={() => setEmoji(e)} />)}</View>
-          <Field label="WEEKLY GOAL (OPTIONAL)" value={goal} onChangeText={setGoal} numeric suffix="min" placeholder="e.g. 90" />
+          <Field label="OR TYPE YOUR OWN EMOJI" value={emoji} onChangeText={t => setEmoji(t.slice(0, 4))} maxLength={8} />
+          <SubTitle>COUNTED IN</SubTitle>
+          <View style={m.chips}>
+            <Chip label="⏱ Minutes" active={unit === 'min'} color={accent.color} onPress={() => setUnit('min')} />
+            <Chip label="🔁 Reps (e.g. 3 × 20)" active={unit === 'reps'} color={accent.color} onPress={() => setUnit('reps')} />
+          </View>
+          <Field label="WEEKLY GOAL (OPTIONAL)" value={goal} onChangeText={setGoal} numeric suffix={unit === 'reps' ? 'reps' : 'min'} placeholder={unit === 'reps' ? 'e.g. 300' : 'e.g. 90'} />
           <ErrorText>{err}</ErrorText>
           <View style={m.chips}>
             <Btn small label="SAVE" accessibilityLabel="Save activity type" color={accent.color} onPress={save} />
@@ -122,7 +129,15 @@ export function MoveModule({ accent }: { accent: Accent }) {
   const weekMin = week.reduce((n, d) => n + (life.health[d]?.workoutMin ?? 0), 0);
   const [sel, setSel] = useState<string | null>(null);
   const active = life.activities.find(a => a.id === sel) ?? life.activities[0] ?? null;
-  const typed = Object.values(h.byType ?? {}).reduce((n, v) => n + v, 0);
+  const typed = life.activities.filter(a => a.unit === 'min').reduce((n, a) => n + (h.byType?.[a.id] ?? 0), 0);
+  const [sets, setSets] = useState('3');
+  const [reps, setReps] = useState('20');
+  const [repErr, setRepErr] = useState<string | null>(null);
+  const addSets = () => {
+    const a = parseNum(sets), b = parseNum(reps);
+    if (a === null || b === null || Number.isNaN(a) || Number.isNaN(b) || a < 1 || b < 1 || a > 100 || b > 2000) return setRepErr('Enter sets and reps as whole numbers above 0.');
+    setRepErr(null); addActivity(day, active!.id, Math.round(a) * Math.round(b));
+  };
   const untyped = Math.max(0, (h.workoutMin ?? 0) - typed);
   return (
     <View style={m.stack}>
@@ -137,13 +152,30 @@ export function MoveModule({ accent }: { accent: Accent }) {
           <SubTitle>WHAT DID YOU DO?</SubTitle>
           <View style={m.chips}>
             {life.activities.map(a => (
-              <Chip key={a.id} label={`${a.emoji} ${a.name}${h.byType?.[a.id] ? ' · ' + h.byType[a.id] : ''}`} active={a.id === active.id} color={accent.color} onPress={() => setSel(a.id)} />
+              <Chip key={a.id} label={`${a.emoji} ${a.name}${h.byType?.[a.id] ? ' · ' + h.byType[a.id] + (a.unit === 'reps' ? ' reps' : '') : ''}`} active={a.id === active.id} color={accent.color} onPress={() => setSel(a.id)} />
             ))}
           </View>
-          <View style={m.chips}>
-            {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes of ${active.name}`} color={accent.color} onPress={() => addActivity(day, active.id, n)} />)}
-            <Btn small ghost label="UNDO 10" accessibilityLabel={`Remove 10 minutes of ${active.name}`} onPress={() => addActivity(day, active.id, -10)} />
-          </View>
+          {active.unit === 'min' ? (
+            <View style={m.chips}>
+              {[10, 20, 30, 60].map(n => <Btn key={n} small label={`+${n}`} accessibilityLabel={`Add ${n} minutes of ${active.name}`} color={accent.color} onPress={() => addActivity(day, active.id, n)} />)}
+              <Btn small ghost label="UNDO 10" accessibilityLabel={`Remove 10 minutes of ${active.name}`} onPress={() => addActivity(day, active.id, -10)} />
+            </View>
+          ) : (
+            <View style={m.stack}>
+              <View style={[m.row, { alignItems: 'flex-end' }]}>
+                <Field label="SETS" value={sets} onChangeText={setSets} numeric onSubmit={addSets} />
+                <Text style={[m.strong, { paddingBottom: 14 }]}>×</Text>
+                <Field label="REPS EACH" value={reps} onChangeText={setReps} numeric onSubmit={addSets} />
+              </View>
+              <View style={m.chips}>
+                <Btn small label="ADD SETS × REPS" accessibilityLabel={`Add sets of ${active.name}`} color={accent.color} onPress={addSets} />
+                {[10, 25].map(n => <Btn key={n} small ghost label={`+${n}`} accessibilityLabel={`Add ${n} reps of ${active.name}`} onPress={() => addActivity(day, active.id, n)} />)}
+                <Btn small ghost label="UNDO 10" accessibilityLabel={`Remove 10 reps of ${active.name}`} onPress={() => addActivity(day, active.id, -10)} />
+              </View>
+              <Text style={m.dim}>{h.byType?.[active.id] ?? 0} {active.name.toLowerCase()} reps that day. Reps are counted on their own and don't add to active minutes.</Text>
+              <ErrorText>{repErr}</ErrorText>
+            </View>
+          )}
           {untyped > 0 && <Text style={m.dim}>{untyped} min of that day has no type (logged before types existed).</Text>}
         </>
       ) : <Text style={m.dim}>Add a type of activity below to start logging.</Text>}
@@ -154,9 +186,9 @@ export function MoveModule({ accent }: { accent: Accent }) {
           <View key={a.id} style={{ gap: 4 }}>
             <View style={m.row}>
               <Text style={[m.strong, { flex: 1 }]}>{a.emoji} {a.name}</Text>
-              <Text style={m.dim}>{wk}{a.weeklyMin ? ` / ${a.weeklyMin}` : ''} min</Text>
+              <Text style={m.dim}>{wk}{a.goal ? ` / ${a.goal}` : ''} {a.unit === 'reps' ? 'reps' : 'min'}</Text>
             </View>
-            {a.weeklyMin ? <Bar pct={wk / a.weeklyMin} color={accent.color} height={6} /> : null}
+            {a.goal ? <Bar pct={wk / a.goal} color={accent.color} height={6} /> : null}
           </View>
         );
       })}

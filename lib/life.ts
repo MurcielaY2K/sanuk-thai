@@ -91,19 +91,22 @@ export const DEFAULT_TARGETS: Targets = {
 export interface HealthDay {
   sleepH?: number;
   workoutMin?: number;         // total active minutes that day (the sum of byType plus anything logged without a type)
-  byType?: Record<string, number>;   // minutes per activity type id
+  byType?: Record<string, number>;   // amount per activity type id (minutes or reps, per the type's unit)
   alcohol?: number;            // standard drinks (10 g pure alcohol each); a day with none logged counts as alcohol-free
   weightKg?: number;
   mood?: number;               // 1–5
 }
 
 // The kinds of activity you do, yours to edit. Each may carry its own weekly goal.
-export interface ActivityType { id: string; name: string; emoji: string; weeklyMin: number | null }
+export type ActivityUnit = 'min' | 'reps';
+// unit 'min' counts toward the day's active minutes; 'reps' (push-ups, pull-ups…) is counted on its own.
+export interface ActivityType { id: string; name: string; emoji: string; unit: ActivityUnit; goal: number | null }
 export const DEFAULT_ACTIVITIES: ActivityType[] = [
-  { id: 'walk', name: 'Walking', emoji: '🚶', weeklyMin: null },
-  { id: 'run', name: 'Running', emoji: '🏃', weeklyMin: null },
-  { id: 'gym', name: 'Gym', emoji: '🏋️', weeklyMin: null },
-  { id: 'sport', name: 'Sport', emoji: '⚽', weeklyMin: null },
+  { id: 'walk', name: 'Walking', emoji: '🚶', unit: 'min', goal: null },
+  { id: 'run', name: 'Running', emoji: '🏃', unit: 'min', goal: null },
+  { id: 'gym', name: 'Gym', emoji: '🏋️', unit: 'min', goal: null },
+  { id: 'sport', name: 'Sport', emoji: '⚽', unit: 'min', goal: null },
+  { id: 'pushups', name: 'Push-ups', emoji: '💪', unit: 'reps', goal: null },
 ];
 // Minutes of one type over the last 7 days.
 export const activityWeekMin = (s: Pick<LifeState, 'health'>, typeId: string, today: string) =>
@@ -684,9 +687,62 @@ export interface AttrSummary {
   score: number | null;           // average of its stats and its task consistency
   trend: number | null;           // vs the 7 days before (average of the available trends)
   tasks: { done: number; total: number };   // today's quests in this attribute
-  xp: number;
+  xp: number;                     // earned minus decay, never below 0
+  earned: number;
+  decay: number;                  // XP lost to missed days in the last 30
+  missed: number;                 // number of missed days behind that
+  idleDays: number;               // days in a row with nothing done here, up to yesterday
   level: number;
   levelPct: number;
+}
+
+// ── Decay: neglect costs XP ────────────────────────────────────────────────
+// Once you have used an attribute, every day (up to yesterday) on which you do
+// nothing in it — no task ticked, nothing logged in its sections — costs XP.
+// A run of misses costs more each day (5, 10, 15 … capped at 30), looking back
+// 30 days, so old misses fade and doing something today stops the bleeding.
+export const DECAY_BASE = 5;
+export const DECAY_MAX_STEP = 6;
+export const DECAY_WINDOW = 30;
+
+// Every day on which something was done in this attribute.
+export function activeDays(s: LifeState, attr: AttrId): Set<string> {
+  const out = new Set<string>();
+  const mods = allModules(s).filter(m => m.attr === attr && !m.hidden);
+  const ids = new Set(mods.map(m => m.id));
+  if (ids.has('thai')) for (const [d, v] of Object.entries(s.thaiXp)) if (v > 0) out.add(d);
+  for (const [d, h] of Object.entries(s.health)) {
+    if (ids.has('sleep') && h.sleepH !== undefined) out.add(d);
+    if (ids.has('move') && ((h.workoutMin ?? 0) > 0 || Object.values(h.byType ?? {}).some(v => v > 0))) out.add(d);
+    if (ids.has('weight') && h.weightKg !== undefined) out.add(d);
+    if (ids.has('mood') && h.mood !== undefined) out.add(d);
+  }
+  if (ids.has('spending')) { for (const e of s.money) if (e.kind !== 'saving') out.add(e.day); for (const d of Object.keys(s.noSpend)) out.add(d); }
+  if (ids.has('savings')) for (const e of s.money) if (e.kind === 'saving') out.add(e.day);
+  if (ids.has('dogs')) for (const l of s.dogLogs) out.add(l.day);
+  for (const t of s.trackers) if (ids.has(t.id)) for (const [d, v] of Object.entries(t.log)) if (v > 0) out.add(d);
+  for (const t of s.tasks) if (t.attr === attr) for (const d of t.done) out.add(d);
+  return out;
+}
+
+export function attrDecay(s: LifeState, attr: AttrId, today: string): { decay: number; missed: number; idleDays: number } {
+  const act = activeDays(s, attr);
+  let first: string | null = null;
+  for (const d of act) if (d <= today && (first === null || d < first)) first = d;
+  if (first === null) return { decay: 0, missed: 0, idleDays: 0 };
+  const yesterday = addDays(today, -1);
+  const from = addDays(first, 1) > addDays(yesterday, -(DECAY_WINDOW - 1)) ? addDays(first, 1) : addDays(yesterday, -(DECAY_WINDOW - 1));
+  let run = 0, decay = 0, missed = 0;
+  if (from <= yesterday) {
+    for (const d of eachDay(from, yesterday)) {
+      if (act.has(d)) run = 0;
+      else { run++; missed++; decay += DECAY_BASE * Math.min(run, DECAY_MAX_STEP); }
+    }
+  }
+  // consecutive idle days ending yesterday (for the warning text)
+  let idle = 0;
+  if (!act.has(today)) for (let d = yesterday; d > first && !act.has(d); d = addDays(d, -1)) idle++;
+  return { decay, missed, idleDays: idle };
 }
 
 export const moduleXp = (s: LifeState, ctx: Ctx, id: string) => (id === 'thai' ? ctx.thaiXpTotal : s.xp[id] ?? 0);
@@ -709,14 +765,17 @@ export function attrSummaries(s: LifeState, ctx: Ctx, stats?: Stat[], quests?: Q
       const before = tasksScoreAt(s, attr.id, weekAgo);
       if (before !== null) trends.push(ts - before);
     }
-    const xp = inAttr.reduce((n, m) => n + moduleXp(s, ctx, m.id), 0) + (s.xp[`task:${attr.id}`] ?? 0);
+    let xp = inAttr.reduce((n, m) => n + moduleXp(s, ctx, m.id), 0) + (s.xp[`task:${attr.id}`] ?? 0);
     const mineQ = qs.filter(x => x.attr === attr.id);
+    const dc = attrDecay(s, attr.id, ctx.today);
+    const earned = xp;
+    xp = Math.max(0, earned - dc.decay);
     return {
       attr, modules: visible, stats: mine,
       score: scores.length ? round(scores.reduce((n, v) => n + v, 0) / scores.length) : null,
       trend: trends.length ? round(trends.reduce((n, v) => n + v, 0) / trends.length) : null,
       tasks: { done: mineQ.filter(x => x.done).length, total: mineQ.length },
-      xp, level: levelOf(xp), levelPct: levelProgress(xp),
+      xp, earned, decay: dc.decay, missed: dc.missed, idleDays: dc.idleDays, level: levelOf(xp), levelPct: levelProgress(xp),
     };
   });
 }

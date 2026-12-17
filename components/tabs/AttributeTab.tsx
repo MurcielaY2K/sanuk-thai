@@ -77,6 +77,11 @@ export default function AttributeTab({ attr }: { attr: AttrId }) {
             <Bar pct={a.levelPct} color={a.attr.color} height={10} />
           </View>
         </View>
+        {a.decay > 0 && (
+          <Text style={[s.small, { color: Colors.wrong, fontWeight: '700' }]}>
+            ⚠ −{a.decay} XP from {a.missed} missed day{a.missed === 1 ? '' : 's'} (last 30 days){a.idleDays > 0 ? ` · ${a.idleDays} idle in a row — each one costs more` : ''}. {a.idleDays > 0 ? 'Do something here today to stop it growing.' : 'Keep it up — nothing more is lost while you keep going.'}
+          </Text>
+        )}
         <Text style={s.small}>
           {a.tasks.total ? `${a.tasks.done} of ${a.tasks.total} tasks done today` : 'No tasks today'} · score {a.score ?? '–'}/100
           {trend !== null ? ` · ${trend > 0 ? `up ${trend}` : trend < 0 ? `down ${-trend}` : 'unchanged'} on the 7 days before` : ''}
