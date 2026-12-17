@@ -180,7 +180,7 @@ t('dog record due dates: windows and notices (dogs only)', () => {
   assert.equal(n[1].text, 'Parvo (Rex) due in 8 days');
 });
 
-const mkTask = (id, attr, createdDay, done = []) => ({ id, attr, title: id, createdDay, done });
+const mkTask = (id, attr, createdDay, done = [], repeat = true) => ({ id, attr, title: id, createdDay, repeat, done });
 const mkTracker = (o) => ({ id: 'tr1', name: 'Drawing', emoji: '🎨', unit: 'min', target: 30, period: 'day', direction: 'atLeast', log: {}, createdDay: '2026-12-01', ...o });
 const CTX = (today) => ({ today, masteredWords: 0, thaiXpTotal: 0 });
 
@@ -327,7 +327,7 @@ t('levels', () => {
   { let prev = 1; for (let x = 0; x < 200000; x += 37) { const lv = L.levelOf(x); assert.ok(lv >= prev); prev = lv; const p = L.levelProgress(x); assert.ok(p >= 0 && p < 1); } }
   // decay: missed days cost XP, a run of misses costs more each day, doing something stops it
   { const T = '2026-03-06'; const ctx = { today: T, masteredWords: 0, thaiXpTotal: 0 };
-    const mk = days => { const s0 = L.emptyState('2026-03-01'); s0.tasks = [{ id: 't1', attr: 'strength', title: 'x', createdDay: '2026-03-01', done: days }]; return s0; };
+    const mk = days => { const s0 = L.emptyState('2026-03-01'); s0.tasks = [{ id: 't1', attr: 'strength', title: 'x', createdDay: '2026-03-01', repeat: true, done: days }]; return s0; };
     const none = L.attrDecay(L.emptyState('2026-03-01'), 'strength', T);
     assert.deepEqual(none, { decay: 0, missed: 0, idleDays: 0 }, 'never used = nothing to lose');
     assert.deepEqual(L.attrDecay(mk(['2026-03-06']), 'strength', T), { decay: 0, missed: 0, idleDays: 0 }, 'first use today = no decay');
@@ -349,6 +349,18 @@ t('levels', () => {
     assert.equal(sm.earned, 110); assert.equal(sm.decay, 30); assert.equal(sm.xp, 80); assert.equal(sm.level, 1);
     s3.xp = { sleep: 10 }; assert.equal(L.attrSummaries(s3, ctx).find(a => a.attr.id === 'strength').xp, 0, 'never negative');
   }
+  // one-off tasks: stay until ticked, show as done that day, then drop off
+  { const one = mkTask('once', 'strength', '2026-12-05', [], false);
+    assert.ok(L.taskActiveOn(one, '2026-12-05') && L.taskActiveOn(one, '2026-12-12'), 'open until done, even if overdue');
+    assert.ok(!L.taskActiveOn(one, '2026-12-04'), 'not before it exists');
+    const done = { ...one, done: ['2026-12-09'] };
+    assert.ok(L.taskActiveOn(done, '2026-12-08') && L.taskActiveOn(done, '2026-12-09'), 'visible up to and on the day it was done');
+    assert.ok(!L.taskActiveOn(done, '2026-12-10'), 'gone the day after');
+    const rep = mkTask('daily', 'strength', '2026-12-05', ['2026-12-09'], true);
+    assert.ok(L.taskActiveOn(rep, '2026-12-10') && L.taskActiveOn(rep, '2026-12-20'), 'repeating ones always come back');
+    const s0 = L.emptyState('2026-12-05'); s0.tasks = [done, rep];
+    assert.deepEqual(L.questsForDay(s0, '2026-12-10').filter(q => q.taskId).map(q => q.taskId), ['daily']);
+    assert.deepEqual(L.questsForDay(s0, '2026-12-09').filter(q => q.taskId).map(q => q.taskId), ['once', 'daily']); }
   // activity types
   assert.equal(L.DEFAULT_ACTIVITIES.length, 0);
   assert.equal(L.emptyState().activities.length, 0);

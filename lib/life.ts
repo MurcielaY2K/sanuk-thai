@@ -50,14 +50,19 @@ export interface Tracker {
   createdDay: string;
 }
 
-// A daily task: repeats every day, ticked off per day.
+// Your own task. A repeating one comes back every day; a one-off stays on your list
+// until you tick it, shows as done that day, then drops off.
 export interface Task {
   id: string;
   attr: AttrId;
   title: string;
   createdDay: string;
+  repeat: boolean;
   done: string[];                    // days it was ticked off
 }
+// Is the task on your list on this day?
+export const taskActiveOn = (k: Task, day: string) =>
+  k.createdDay <= day && (k.repeat || k.done.length === 0 || day <= k.done[0]);
 
 // ── Data ────────────────────────────────────────────────────────────────────
 export interface Targets {
@@ -631,7 +636,7 @@ export function questsForDay(s: LifeState, day: string): Quest[] {
   }
   // Your own daily tasks.
   for (const k of s.tasks) {
-    if (k.createdDay > day) continue;
+    if (!taskActiveOn(k, day)) continue;
     const isDone = k.done.includes(day);
     q.push({ id: `task:${k.id}`, attr: k.attr, module: null, title: k.title, progress: isDone ? '✓' : '–', done: isDone, taskId: k.id });
   }
@@ -658,7 +663,7 @@ export function tasksScoreAt(s: LifeState, attr: AttrId, asOf: string): number |
   const start = addDays(asOf, -6) > s.createdDay ? addDays(asOf, -6) : s.createdDay;
   let sum = 0, n = 0;
   for (const d of eachDay(start, asOf)) {
-    const exist = mine.filter(k => k.createdDay <= d);
+    const exist = mine.filter(k => taskActiveOn(k, d));
     if (!exist.length) continue;
     const done = exist.filter(k => k.done.includes(d)).length;
     if (d === asOf && done === 0) continue;          // today only counts once you've started

@@ -88,7 +88,7 @@ export default function AttributeTab({ attr }: { attr: AttrId }) {
         </Text>
       </Card>
 
-      <Accordion id={`tasks:${attr}`} title="Daily tasks" emoji="✅" color={a.attr.color} defaultOpen summary={`${a.tasks.done}/${a.tasks.total} today`}>
+      <Accordion id={`tasks:${attr}`} title="Tasks" emoji="✅" color={a.attr.color} defaultOpen summary={`${a.tasks.done}/${a.tasks.total} today`}>
         <TasksSection attr={attr} accent={accent} />
       </Accordion>
 

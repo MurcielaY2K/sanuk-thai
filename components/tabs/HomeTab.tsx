@@ -1,3 +1,4 @@
+import { RepeatTick } from '../modules/TasksSection';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions, Platform } from 'react-native';
 import { router } from 'expo-router';
@@ -20,6 +21,7 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
   const [photoErr, setPhotoErr] = useState<string | null>(null);
   const [picked, setPicked] = useState<AttrId | null>(null);
   const [newTask, setNewTask] = useState('');
+  const [newRepeat, setNewRepeat] = useState(false);
   const [newAttr, setNewAttr] = useState<AttrId | null>(null);
   const [taskErr, setTaskErr] = useState<string | null>(null);
 
@@ -51,7 +53,7 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
 
   const done = quests.filter(q => q.done).length;
   const addTask = () => {
-    const e = st.addTask(newAttr ?? fa.id, newTask);
+    const e = st.addTask(newAttr ?? fa.id, newTask, newRepeat);
     setTaskErr(e);
     if (!e) setNewTask('');
   };
@@ -146,7 +148,7 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
       <View>
         <SectionTitle right={<Text style={s.small}>{done}/{quests.length} done</Text>}>TODAY’S TASKS</SectionTitle>
         <Card style={{ marginTop: 8, gap: 0, paddingVertical: 6 }}>
-          {groups.length === 0 && <Text style={[s.small, { paddingVertical: 10 }]}>Nothing yet. Add a daily task below.</Text>}
+          {groups.length === 0 && <Text style={[s.small, { paddingVertical: 10 }]}>Nothing yet. Add a task below.</Text>}
           {groups.map(({ a, qs }, gi) => (
             <View key={a.id} style={gi > 0 ? s.divider : undefined}>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open ${a.label}`} onPress={() => onGo(a.id)} activeOpacity={0.7} style={s.groupHead}>
@@ -180,15 +182,16 @@ export default function HomeTab({ onGo }: { onGo: (a: AttrId) => void }) {
       </View>
 
       <View>
-        <SectionTitle>ADD A DAILY TASK</SectionTitle>
+        <SectionTitle>ADD A TASK</SectionTitle>
         <Card style={{ marginTop: 8 }}>
           <View style={s.chips}>
             {ATTRS.map(a => <Chip key={a.id} label={`${a.emoji} ${a.label}`} active={(newAttr ?? fa.id) === a.id} color={a.color} onPress={() => setNewAttr(a.id)} />)}
           </View>
           <View style={[s.rowEnd]}>
-            <Field label="TASK (REPEATS EVERY DAY)" value={newTask} onChangeText={t => { setNewTask(t); setTaskErr(null); }} maxLength={80} placeholder="e.g. 20 min of drawing" onSubmit={addTask} />
-            <Btn small label="ADD" accessibilityLabel="Add daily task" color={ATTR_BY_ID[newAttr ?? fa.id].color} onPress={addTask} />
+            <Field label="NEW TASK" value={newTask} onChangeText={t => { setNewTask(t); setTaskErr(null); }} maxLength={80} placeholder="e.g. 20 min of drawing" onSubmit={addTask} />
+            <Btn small label="ADD" accessibilityLabel="Add task" color={ATTR_BY_ID[newAttr ?? fa.id].color} onPress={addTask} />
           </View>
+          <RepeatTick value={newRepeat} onChange={setNewRepeat} color={ATTR_BY_ID[newAttr ?? fa.id].color} />
           <ErrorText>{taskErr}</ErrorText>
         </Card>
       </View>

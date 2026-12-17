@@ -65,8 +65,8 @@ interface LifeStore extends LifeState {
   logTracker: (id: string, day: string, value: number | null) => void;
 
   // your own daily tasks
-  addTask: (attr: AttrId, title: string) => string | null;
-  renameTask: (id: string, title: string) => string | null;
+  addTask: (attr: AttrId, title: string, repeat?: boolean) => string | null;
+  renameTask: (id: string, title: string, repeat?: boolean) => string | null;
   deleteTask: (id: string) => void;
   toggleTask: (id: string, day?: string) => void;
 
@@ -239,7 +239,7 @@ export function sanitize(raw: unknown): LifeState {
       if (!isObj(k) || typeof k.id !== 'string' || seen.has(k.id) || !isAttrId(k.attr) || typeof k.title !== 'string' || !k.title.trim()) continue;
       seen.add(k.id);
       const done = Array.isArray(k.done) ? [...new Set(k.done.filter((d: unknown): d is string => typeof d === 'string' && isValidDay(d)))].sort() as string[] : [];
-      out.tasks.push({ id: k.id, attr: k.attr, title: k.title.trim().slice(0, 80), createdDay: typeof k.createdDay === 'string' && isValidDay(k.createdDay) ? k.createdDay : out.createdDay, done });
+      out.tasks.push({ id: k.id, attr: k.attr, title: k.title.trim().slice(0, 80), createdDay: typeof k.createdDay === 'string' && isValidDay(k.createdDay) ? k.createdDay : out.createdDay, repeat: k.repeat !== false, done });
     }
   }
   if (isObj(raw.awarded)) for (const k of Object.keys(raw.awarded)) out.awarded[k] = true;
@@ -573,18 +573,18 @@ export const useLifeStore = create<LifeStore>((set, get) => {
     },
 
     // ── daily tasks ───────────────────────────────────────────────────────
-    addTask: (attr, title) => {
+    addTask: (attr, title, repeat = false) => {
       if (!isAttrId(attr)) return 'Pick a category.';
       const t = title.trim();
       if (!t) return 'Write the task first.';
       if (get().tasks.length >= 200) return 'That is plenty of tasks already.';
-      commit({ tasks: [...get().tasks, { id: uid(), attr, title: t.slice(0, 80), createdDay: dayKey(), done: [] }] });
+      commit({ tasks: [...get().tasks, { id: uid(), attr, title: t.slice(0, 80), createdDay: dayKey(), repeat: !!repeat, done: [] }] });
       return null;
     },
-    renameTask: (id, title) => {
+    renameTask: (id, title, repeat) => {
       const t = title.trim();
       if (!t) return 'Write the task first.';
-      commit({ tasks: get().tasks.map(k => (k.id === id ? { ...k, title: t.slice(0, 80) } : k)) });
+      commit({ tasks: get().tasks.map(k => (k.id === id ? { ...k, title: t.slice(0, 80), repeat: repeat === undefined ? k.repeat : repeat } : k)) });
       return null;
     },
     deleteTask: (id) => commit({ tasks: get().tasks.filter(k => k.id !== id) }),
