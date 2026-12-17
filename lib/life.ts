@@ -100,15 +100,16 @@ export interface HealthDay {
 // The kinds of activity you do, yours to edit. Each may carry its own weekly goal.
 export type ActivityUnit = 'min' | 'reps';
 // unit 'min' counts toward the day's active minutes; 'reps' (push-ups, pull-ups…) is counted on its own.
+// goal = the daily amount that counts as done (empty = any amount counts)
 export interface ActivityType { id: string; name: string; emoji: string; unit: ActivityUnit; goal: number | null }
-export const DEFAULT_ACTIVITIES: ActivityType[] = [
-  { id: 'walk', name: 'Walking', emoji: '🚶', unit: 'min', goal: null },
-  { id: 'run', name: 'Running', emoji: '🏃', unit: 'min', goal: null },
-  { id: 'gym', name: 'Gym', emoji: '🏋️', unit: 'min', goal: null },
-  { id: 'sport', name: 'Sport', emoji: '⚽', unit: 'min', goal: null },
-  { id: 'pushups', name: 'Push-ups', emoji: '💪', unit: 'reps', goal: null },
-];
-// Minutes of one type over the last 7 days.
+// You add your own exercises; none are assumed.
+export const DEFAULT_ACTIVITIES: ActivityType[] = [];
+// How done an exercise is on a day, 0–1 (any amount counts when it has no goal).
+export const activityRatio = (s: Pick<LifeState, 'health'>, a: ActivityType, day: string) => {
+  const v = s.health[day]?.byType?.[a.id] ?? 0;
+  return v <= 0 ? 0 : a.goal ? Math.min(1, v / a.goal) : 1;
+};
+// Amount of one type over the last 7 days.
 export const activityWeekMin = (s: Pick<LifeState, 'health'>, typeId: string, today: string) =>
   eachDay(addDays(today, -6), today).reduce((n, d) => n + (s.health[d]?.byType?.[typeId] ?? 0), 0);
 
@@ -406,15 +407,18 @@ export function computeStatsAt(s: LifeState, ctx: Ctx): Stat[] {
     trend: null,
   });
 
-  // Movement — rolling 7 days against the weekly target, prorated while new
-  const tracked = Math.min(7, daysBetween(s.createdDay, today) + 1);
-  const weekMin = eachDay(addDays(today, -6), today).reduce((n, d) => n + (s.health[d]?.workoutMin ?? 0), 0);
-  const moveTarget = Math.max(1, t.workoutMinPerWeek * tracked / 7);
+  // Exercises — each one you added is a daily to-do; rolling 7 days, partial credit for part of a goal
+  const acts = s.activities;
+  const doneToday = acts.filter(x => activityRatio(s, x, today) >= 1).length;
+  const move = acts.length ? windowAvg(s, today, d => {
+    const r = acts.reduce((n, x) => n + activityRatio(s, x, d), 0) / acts.length;
+    return d === today && r === 0 ? null : r;
+  }) : null;
   out.push({
     id: 'move', module: 'move', label: 'MOVE',
-    score: anyHealth ? round(clamp01(weekMin / moveTarget) * 100) : null,
-    value: `${weekMin}/${t.workoutMinPerWeek}m`,
-    hint: `${t.workoutMinPerWeek} active minutes a week`,
+    score: move === null ? null : round(move * 100),
+    value: acts.length ? `${doneToday}/${acts.length} today` : 'none yet',
+    hint: acts.length ? 'Do each of your exercises every day' : 'Add the exercises you want to do daily',
     trend: null,
   });
 
@@ -603,8 +607,11 @@ export function questsForDay(s: LifeState, day: string): Quest[] {
   const xp = s.thaiXp[day] ?? 0;
   add('thai', { id: 'thai', title: `Earn ${t.thaiXpPerDay} Thai XP`, progress: `${xp}/${t.thaiXpPerDay}`, done: xp >= t.thaiXpPerDay });
   add('sleep', { id: 'sleep', title: 'Log last night’s sleep', progress: h.sleepH !== undefined ? `${h.sleepH}h` : '–', done: h.sleepH !== undefined });
-  const mv = dailyMoveTarget(t);
-  add('move', { id: 'move', title: `Move ${mv} minutes`, progress: `${h.workoutMin ?? 0}/${mv}`, done: (h.workoutMin ?? 0) >= mv });
+  for (const a of s.activities) {
+    const v = h.byType?.[a.id] ?? 0;
+    add('move', { id: `act:${a.id}`, title: `${a.emoji} ${a.name}${a.goal ? ` ${a.goal} ${a.unit === 'reps' ? 'reps' : 'min'}` : ''}`,
+      progress: a.goal ? `${v}/${a.goal}` : v ? `${v}` : '–', done: activityRatio(s, a, day) >= 1 });
+  }
   const logged = s.money.some(e => e.day === day) || !!s.noSpend[day];
   add('spending', { id: 'money', title: 'Log spending (or mark a no-spend day)', progress: logged ? '✓' : '–', done: logged });
 

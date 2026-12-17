@@ -56,17 +56,21 @@ t('sleep: past unlogged days count as zero, today only when logged', () => {
   assert.equal(sleep.score, 0);                                      // a good night 7 days ago has aged out of the window
 });
 
-t('move is prorated while new, then rolling 7 days', () => {
-  const s = L.emptyState('2026-12-12'); s.health['2026-12-12'] = { workoutMin: 30 };
-  let mv = L.computeStats(s, { today: '2026-12-12', masteredWords: 0, thaiXpTotal: 0 }).find(x => x.id === 'move');
-  assert.equal(mv.score, 100);                                       // 30 ≥ 150/7
-  const s2 = L.emptyState('2026-12-01');
-  s2.health['2026-12-08'] = { workoutMin: 75 };
-  mv = L.computeStats(s2, { today: '2026-12-12', masteredWords: 0, thaiXpTotal: 0 }).find(x => x.id === 'move');
-  assert.equal(mv.score, 50);
-  s2.health['2026-12-01'] = { workoutMin: 999 };                     // outside the 7-day window
-  mv = L.computeStats(s2, { today: '2026-12-12', masteredWords: 0, thaiXpTotal: 0 }).find(x => x.id === 'move');
-  assert.equal(mv.score, 50);
+t('exercises: each one added is a daily to-do, rolling 7 days', () => {
+  const ctx = { today: '2026-12-12', masteredWords: 0, thaiXpTotal: 0 };
+  const none = L.emptyState('2026-12-12');
+  assert.equal(L.computeStats(none, ctx).find(x => x.id === 'move').score, null, 'no exercises added = nothing to judge');
+  const s = L.emptyState('2026-12-10');
+  s.activities = [{ id: 'pu', name: 'Push-ups', emoji: '💪', unit: 'reps', goal: 60 }, { id: 'st', name: 'Stretching', emoji: '🧘', unit: 'min', goal: null }];
+  assert.equal(L.computeStats(s, ctx).find(x => x.id === 'move').score, 0, 'two missed days, today not yet counted');
+  s.health['2026-12-12'] = { byType: { pu: 30, st: 5 } };
+  assert.equal(L.activityRatio(s, s.activities[0], '2026-12-12'), 0.5); assert.equal(L.activityRatio(s, s.activities[1], '2026-12-12'), 1);
+  let mv = L.computeStats(s, ctx).find(x => x.id === 'move');
+  assert.equal(mv.score, 25, '(0 + 0 + 0.75) / 3 days'); assert.equal(mv.value, '1/2 today');
+  s.health['2026-12-10'] = { byType: { pu: 60, st: 1 } }; s.health['2026-12-11'] = { byType: { pu: 60, st: 1 } };
+  mv = L.computeStats(s, ctx).find(x => x.id === 'move'); assert.equal(mv.score, 92);
+  const q = L.questsForDay(s, '2026-12-12').filter(x => x.module === 'move');
+  assert.deepEqual(q.map(x => [x.id, x.done]), [['act:pu', false], ['act:st', true]]);
 });
 
 t('savings and words', () => {
@@ -98,10 +102,10 @@ t('dogs: walks per dog, care from reminders', () => {
 
 t('quests only include dog quests when you have dogs', () => {
   const s = L.emptyState('2026-12-12');
-  assert.equal(L.questsForDay(s, '2026-12-12').length, 4);
+  assert.equal(L.questsForDay(s, '2026-12-12').length, 3);
   assert.ok(!L.questsForDay(s, '2026-12-12').some(q => /water|drink/i.test(q.title)), 'no water quest');
   s.dogs.push({ id: 'd1', name: 'Rex', breed: '', birthday: null, emoji: '🐕', notes: '' });
-  assert.equal(L.questsForDay(s, '2026-12-12').length, 6);
+  assert.equal(L.questsForDay(s, '2026-12-12').length, 5);
   assert.equal(L.questsForDay(s, '2026-12-12').find(q => q.id === 'walks').title, 'Walk Rex');
   assert.equal(L.dailyMoveTarget(s.targets), 30);
 });
@@ -302,7 +306,7 @@ t('attribute summaries: score mix, XP that follows a moved module, empty attribu
   assert.equal(a.strength.score, expect);
   assert.ok(a.strength.score < 100);
   // quests count per attribute
-  assert.ok(a.strength.tasks.total >= 3);
+  assert.ok(a.strength.tasks.total >= 2);
   assert.equal(L.overallScore(a ? Object.values(a) : []) !== null, true);
 });
 
@@ -346,9 +350,8 @@ t('levels', () => {
     s3.xp = { sleep: 10 }; assert.equal(L.attrSummaries(s3, ctx).find(a => a.attr.id === 'strength').xp, 0, 'never negative');
   }
   // activity types
-  assert.deepEqual(L.DEFAULT_ACTIVITIES.map(a => a.id), ['walk', 'run', 'gym', 'sport', 'pushups']);
-  assert.equal(L.DEFAULT_ACTIVITIES.find(a => a.id === 'pushups').unit, 'reps');
-  assert.equal(L.emptyState().activities.length, 5);
+  assert.equal(L.DEFAULT_ACTIVITIES.length, 0);
+  assert.equal(L.emptyState().activities.length, 0);
   { const s0 = L.emptyState('2026-03-10'); s0.health['2026-03-09'] = { workoutMin: 40, byType: { run: 25, gym: 15 } }; s0.health['2026-03-10'] = { workoutMin: 30, byType: { run: 30 } }; s0.health['2026-02-20'] = { byType: { run: 99 } };
     assert.equal(L.activityWeekMin(s0, 'run', '2026-03-10'), 55); assert.equal(L.activityWeekMin(s0, 'gym', '2026-03-10'), 15); assert.equal(L.activityWeekMin(s0, 'swim', '2026-03-10'), 0); }
   assert.equal(L.levelOf(-5), 1);
